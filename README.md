@@ -17,44 +17,7 @@
 
 Benchley is an open-source project for evaluating large language models (LLMs) across third-party APIs. The goal is to run the same tests against each provider and generate a report comparing answer quality, latency, reliability, and cost.
 
-> **Project status** — Benchley is in the design stage. There is no runnable release yet. The sample report uses simulated data.
-
-## Sample report
-
-Suppose you need to extract an order ID and a total from each of 1,000 receipts. Each provider gets the same 1,000 requests, with a 10-second timeout and no retries. A response passes only if it arrives on time, matches the JSON schema, and gets both values right.
-
-| Metric | Provider A | Provider B |
-| --- | ---: | ---: |
-| Replies within 10 s | 990 | 998 |
-| Schema matches | 970 | 989 |
-| Correct results | 900 | 960 |
-| Median time to first token | 320 ms | 510 ms |
-| Total cost | $9.00 | $9.12 |
-| Cost per correct result | $0.0100 | $0.0095 |
-
-A's median time to first token is **190 ms shorter**. B costs $0.12 more for the batch but gets 60 more receipts right. Divide the total bill by the number of correct results and **B costs 5% less per correct result**.
-
-<details>
-<summary>See how one receipt is scored</summary>
-
-The receipt shows an order number, a subtotal, and a final total.
-
-```text
-Order #A-1042
-Subtotal    $12.00
-Tax          $0.50
-Total       $12.50
-```
-
-The expected response is a JSON object with the order ID and the final total in cents.
-
-```json
-{"order_id": "A-1042", "total_cents": 1250}
-```
-
-Returning `1200` for `total_cents` passes the schema check but fails the extraction. The model used the subtotal.
-
-</details>
+> **Project status** — Benchley is in the design stage. There is no runnable release yet.
 
 ## Planned workflow
 
