@@ -1,5 +1,13 @@
-import { useEffect, useState } from 'react'
-import { ChevronRight, ClipboardList, AlertCircle, RefreshCw, LoaderCircle, Inbox } from 'lucide-react'
+import { type ComponentProps, useEffect, useState } from 'react'
+import {
+  ChevronDown,
+  ChevronRight,
+  ClipboardList,
+  AlertCircle,
+  RefreshCw,
+  LoaderCircle,
+  Inbox,
+} from 'lucide-react'
 import { Button } from './components/ui/button'
 import { api, fmtDate, protocols, type HistoryItem } from './api'
 export { Button }
@@ -39,6 +47,15 @@ export function ErrorNotice({ error, retry }: { error: string; retry?: () => voi
     </div>
   )
 }
+export function StatusFilter(props: ComponentProps<'select'>) {
+  return (
+    <div className="status-filter">
+      <select {...props} />
+      <ChevronDown size={16} aria-hidden />
+    </div>
+  )
+}
+
 export function History({ recent = false }: { recent?: boolean }) {
   const [tasks, setTasks] = useState<HistoryItem[]>()
   const [error, setError] = useState('')
@@ -99,14 +116,18 @@ export function History({ recent = false }: { recent?: boolean }) {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="搜索提供商或模型…"
             />
-            <select aria-label="筛选状态" value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <StatusFilter
+              aria-label="筛选状态"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
               <option value="">全部状态</option>
               <option value="running">运行中</option>
               <option value="completed">已完成</option>
               <option value="cancelled">已停止</option>
               <option value="failed">执行失败</option>
               <option value="interrupted">已中断</option>
-            </select>
+            </StatusFilter>
           </div>
         </>
       )}

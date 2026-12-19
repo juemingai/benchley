@@ -643,13 +643,36 @@ select:focus {
 }
 .tools input {
   max-width: 380px;
+  text-overflow: ellipsis;
 }
 .tools span,
-.tools select {
+.status-filter {
   flex-shrink: 0;
 }
-.tools select {
+.status-filter {
+  position: relative;
+}
+.status-filter select {
   min-width: 120px;
+  appearance: none;
+  padding-right: 38px;
+}
+.status-filter svg {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .status-filter select {
+    appearance: auto;
+    padding-right: 12px;
+  }
+  .status-filter svg {
+    display: none;
+  }
 }
 .model-list {
   max-height: 330px;
@@ -1061,9 +1084,6 @@ pre {
   }
   .tools {
     gap: 10px;
-  }
-  .tools select {
-    min-width: 96px;
   }
   .results {
     padding: 0 14px 14px;

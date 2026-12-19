@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeft, ChevronRight, X, Square, SlidersHorizontal, ClipboardCheck } from 'lucide-react'
 import { api, authTypes, fmtDate, ms, num, protocols, type Row, type Snapshot, type Result } from './api'
-import { Button, ErrorNotice, Status, labels, Busy } from './ui'
+import { Button, ErrorNotice, Status, StatusFilter, labels, Busy } from './ui'
 
 function useTask(id: string) {
   const [data, setData] = useState<Snapshot>()
@@ -295,7 +295,7 @@ function Cases({ id, rows, align }: { id: string; rows: Row[]; align: boolean })
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select aria-label="用例状态" value={state} onChange={(e) => setState(e.target.value)}>
+        <StatusFilter aria-label="用例状态" value={state} onChange={(e) => setState(e.target.value)}>
           <option value="">全部状态</option>
           {['running', 'passed', 'failed', 'error', 'skipped', 'na', 'waiting', 'interrupted'].map(
             (s) => (
@@ -304,7 +304,7 @@ function Cases({ id, rows, align }: { id: string; rows: Row[]; align: boolean })
               </option>
             ),
           )}
-        </select>
+        </StatusFilter>
       </div>
       <div className="case-table">
         <div className="case-head">
