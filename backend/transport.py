@@ -15,10 +15,8 @@ _AUTH_HEADERS = {"x-api-key", "authorization"}
 _MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 
-def make_client() -> httpx.Client:
-    from .provider import SafeTransport
-
-    return httpx.Client(transport=SafeTransport(), follow_redirects=False, trust_env=False)
+def make_client(*, timeout: float = 300) -> httpx.Client:
+    return httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 def build_headers(config: dict, extra: dict | None = None, stream: bool = False) -> dict:

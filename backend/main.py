@@ -153,13 +153,8 @@ def upstream(config, probe=False):
         raise HTTPException(502, f"{reason}（HTTP {status}）") from None
     except httpx.TimeoutException:
         raise HTTPException(504, "连接超时，请检查网络或稍后重试") from None
-    except httpx.HTTPError as e:
-        detail = (
-            "该地址指向内网，请为可信地址配置 BENCHLEY_ALLOWED_HOSTS"
-            if "BENCHLEY_ALLOWED_HOSTS" in str(e)
-            else "连接失败，请检查请求地址、网络和证书"
-        )
-        raise HTTPException(502, detail) from None
+    except httpx.HTTPError:
+        raise HTTPException(502, "连接失败，请检查请求地址、网络和证书") from None
     except ValueError as e:
         raise HTTPException(502, str(e)) from None
 

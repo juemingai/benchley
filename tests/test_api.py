@@ -2,7 +2,6 @@
 
 import json
 from unittest.mock import Mock
-from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,7 +19,6 @@ def upstream():
 @pytest.fixture
 def config(tmp_path, monkeypatch, upstream):
     monkeypatch.setenv("BENCHLEY_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("BENCHLEY_ALLOWED_HOSTS", urlsplit(upstream).netloc)
     return dict(
         provider="本地模拟",
         api_key=TOKEN,
@@ -41,6 +39,7 @@ def run_inline(self, config, models, specs):
     return tid
 
 
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
 @pytest.mark.parametrize("auth", ["bearer", "x-api-key"])
 @pytest.mark.parametrize(
     "protocol,path",
@@ -50,7 +49,8 @@ def run_inline(self, config, models, specs):
         ("responses", "/v1/responses"),
     ],
 )
-def test_flow(config, auth, protocol, path, monkeypatch):
+def test_flow(config, host, auth, protocol, path, monkeypatch):
+    config["base_url"] = config["base_url"].replace("127.0.0.1", host)
     config.update(protocol=protocol, auth=auth)
     monkeypatch.setattr(main.Workers, "start", run_inline)
     monkeypatch.setattr(engine, "CASES", [c for c in engine.CASES if c.key == "basic_string"])
@@ -113,7 +113,7 @@ def test_invalid_config(config, invalid):
         assert "secret-demo-header" not in response.text
 
 
-def test_connection_guard(config, monkeypatch):
+def test_connection_guard(config):
     with TestClient(main.app) as client:
         denied = client.post("/api/connect", json=dict(config, api_key="invalid-test-key"))
         assert denied.status_code == 502 and "401" in denied.text
@@ -125,9 +125,6 @@ def test_connection_guard(config, monkeypatch):
             assert client.post("/api/tasks", json=dict(changed, models=[MODELS[0]])).status_code == 409
         main.app.state.connections[session["token"]]["expires"] = 0
         assert client.post("/api/models", json=session).status_code == 409
-        monkeypatch.delenv("BENCHLEY_ALLOWED_HOSTS")
-        blocked = client.post("/api/connect", json=config)
-        assert blocked.status_code == 502 and "BENCHLEY_ALLOWED_HOSTS" in blocked.text
 
 
 def test_details_and_sse_after_restart(config):

@@ -58,14 +58,15 @@ docker compose up -d --build --wait
 
 ## 服务器部署和数据
 
-**第一版没有内置登录，所有访问者共享任务和报告。** 在可信环境使用。部署到服务器时，建议保留回环监听，在反向代理中启用 HTTPS、访问认证，并关闭 `/api/tasks/*/events` 的响应缓冲，让进度及时送达。只运行一个 Web worker。
+**第一版没有内置登录，所有访问者共享任务和报告，也能让后端向其可达的内网服务发起请求。** 请仅向可信用户开放。部署到服务器时，建议保留回环监听，在反向代理中启用 HTTPS、访问认证，并关闭 `/api/tasks/*/events` 的响应缓冲，让进度及时送达。只运行一个 Web worker。
+
+提供商地址无需预先登记，可使用后端能访问的 HTTP 或 HTTPS 地址。使用 Docker 时，`127.0.0.1` 指向容器自身。使用 macOS + OrbStack 连接 Mac 上的提供商时，可填 `http://host.docker.internal:18789`，端口改为提供商实际监听的端口。
 
 | 环境变量 | 默认值及用途 |
 | --- | --- |
 | `BENCHLEY_BIND`、`BENCHLEY_PORT` | Compose 在宿主机绑定的地址和端口，默认 `127.0.0.1` 和 `8000` |
 | `BENCHLEY_DATA_PATH` | Compose 使用的宿主机目录，默认是 `compose.yaml` 所在目录下的 `./data`，整体挂载到容器的 `/data` |
 | `BENCHLEY_DATA_DIR` | 直接运行 Python 服务时默认 `./data`，Compose 容器内固定为 `/data` |
-| `BENCHLEY_ALLOWED_HOSTS` | 默认拒绝内网和本机上游。如需连接可信内网网关，填写逗号分隔的 `主机名:端口`，例如 `gateway.internal:8080`。容器内的回环地址指向容器自身 |
 
 ### 数据目录和备份
 

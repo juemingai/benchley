@@ -1,39 +1,15 @@
-"""连接边界。所有上游请求都使用实际校验过的地址，保留 Host 和 TLS 主机名。"""
+"""提供商配置校验与模型列表读取。"""
 
 import hashlib
-import ipaddress
 import json
-import os
 import re
-import socket
 from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-
-class SafeTransport(httpx.HTTPTransport):
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        url = request.url
-        host = url.raw_host.decode()
-        port = url.port or (443 if url.scheme == "https" else 80)
-        allowed = {s.strip().lower() for s in os.getenv("BENCHLEY_ALLOWED_HOSTS", "").split(",")}
-        if f"{host}:{port}" not in allowed:
-            try:
-                answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-            except OSError:
-                raise httpx.ConnectError("域名解析失败") from None
-            ips = [ipaddress.ip_address(a[4][0]) for a in answers]
-            if not ips or any(not ip.is_global or ip.is_multicast for ip in ips):
-                raise httpx.ConnectError("内网地址未获允许，请检查 BENCHLEY_ALLOWED_HOSTS")
-            ip = next((ip for ip in ips if ip.version == 4), ips[0])
-            request.extensions["sni_hostname"] = host
-            request.url = url.copy_with(host=str(ip))
-        try:
-            return super().handle_request(request)
-        finally:
-            request.url = url
+from .transport import build_headers, make_client
 
 
 class Provider(BaseModel):
@@ -117,11 +93,9 @@ class Provider(BaseModel):
 
 
 def list_models(provider: Provider, probe: bool = False) -> list[str]:
-    from .transport import build_headers
-
     ids: dict[str, None] = {}
     params = {"limit": "1" if probe else "100"}
-    with httpx.Client(transport=SafeTransport(), trust_env=False, timeout=15) as client:
+    with make_client(timeout=15) as client:
         for _ in range(100):
             with client.stream(
                 "GET",

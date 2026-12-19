@@ -40,7 +40,7 @@ The suite adapts the scripts and cases from `testing-anthropic-messages-compat`.
 
 ## Deployment
 
-The default address is `127.0.0.1:8000`. The app has shared history and no built-in accounts. Use one worker behind an authenticated HTTPS reverse proxy with buffering disabled for progress events. Private upstreams must be explicitly allowed in `BENCHLEY_ALLOWED_HOSTS` as comma-separated `host:port` entries.
+The default address is `127.0.0.1:8000`. The app has shared history and no built-in accounts. Anyone with access can direct requests to any HTTP or HTTPS provider reachable from the backend, including internal services. Limit access to trusted users and use one worker behind an authenticated HTTPS reverse proxy with buffering disabled for progress events. In Docker, `127.0.0.1` refers to the container itself.
 
 Compose bind-mounts `./data` from the host into `/data` in the container. To choose another host directory, set `BENCHLEY_DATA_PATH=/opt/benchley/data` in the project's `.env` and grant the container user read/write access there. Changing this path does not move existing data.
 

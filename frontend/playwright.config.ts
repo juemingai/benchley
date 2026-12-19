@@ -30,7 +30,6 @@ export default defineConfig({
       ...localServer,
       command: python + ' frontend/e2e/server.py',
       url: baseURL + '/api/health',
-      env: { BENCHLEY_ALLOWED_HOSTS: '127.0.0.1:18889' },
     },
   ],
 })

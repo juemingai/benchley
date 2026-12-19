@@ -2,7 +2,12 @@
 
 在仓库根目录运行 `python3 tests/mock_provider.py --port 18789`。服务仅监听回环地址，按 Ctrl+C 关闭。
 
-启动本机 Benchley 后端时设置 `BENCHLEY_ALLOWED_HOSTS=127.0.0.1:18789`，然后在「新建任务」中选择 Claude。提供商名称可填「本地模拟」，请求地址填 `http://127.0.0.1:18789`，API Key 填测试值 `benchley-demo`。两种认证字段与三种上游格式均可使用。
+在「新建任务」中选择 Claude。提供商名称可填「本地模拟」，API Key 填测试值 `benchley-demo`。两种认证字段与三种上游格式均可使用。
+
+| Benchley 运行方式 | 模拟服务请求地址 |
+| --- | --- |
+| 直接在本机运行后端 | `http://127.0.0.1:18789` |
+| 在 macOS 的 OrbStack 容器内运行后端，模拟服务在 Mac 上 | `http://host.docker.internal:18789` |
 
 | 模型 | 返回内容 |
 | --- | --- |
