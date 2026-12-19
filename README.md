@@ -15,15 +15,38 @@
 
 **Two providers offer the same model. Which API should you use?**
 
-Benchley is an open-source project for evaluating large language models (LLMs) across third-party APIs. The goal is to run the same tests against each provider and generate a report comparing answer quality, latency, reliability, and cost.
+Benchley is a self-hosted web app for testing Claude APIs. Run the same streaming tests against different providers and inspect request traces, parameter behavior, latency, and reported token usage. ChatGPT and Gemini are listed as upcoming model families.
 
-> **Project status** — Benchley is in the design stage. There is no runnable release yet.
+## Quick start
 
-## Planned workflow
+If upgrading from a named volume, [migrate the data](./README.zh-CN.md#从旧版命名卷迁移) before recreating the old container. For a fresh install, create a dedicated directory writable by the container user (UID/GID 10001).
 
-1. **Choose the endpoints.** Record the provider and model ID for each API. Compare the same model across providers or different models on the same task.
-2. **Run a shared test suite.** Reuse the prompts, scoring rules, and request settings. Record timeouts and API errors separately from incorrect answers.
-3. **Review the report.** Compare results side by side, then inspect individual requests to see which cases account for the difference.
+- On macOS with OrbStack, run `mkdir -m 700 ./data`.
+- On a standard Linux Docker host, run `sudo install -d -m 0700 -o 10001 -g 10001 ./data`.
+
+Start the service from the project root.
+
+```sh
+docker compose up -d --build --wait
+```
+
+Open [Benchley](http://127.0.0.1:8000), choose Claude, and enter a provider name, API base URL, and key. Select the protocol and authentication method under advanced settings. Test the connection, fetch `/v1/models`, and select the model IDs to evaluate. Progress updates live, and completed cases can be inspected from task history.
+
+**Real requests may incur significant charges.** Tests include long inputs, multiple rounds, and bursts of 10 and 20 concurrent requests. Use the [local mock provider](./tests/README.md) for an offline trial.
+
+## Coverage
+
+The suite adapts the scripts and cases from `testing-anthropic-messages-compat`. The default run excludes the million-token context case. Anthropic Messages supports 175 cases, OpenAI Chat Completions 74, and OpenAI Responses 75. Cases with no equivalent in the selected protocol are excluded from scoring. All normal generation requests require streaming SSE. Metadata endpoints and intentionally malformed requests retain their original behavior.
+
+## Deployment
+
+The default address is `127.0.0.1:8000`. The app has shared history and no built-in accounts. Anyone with access can direct requests to any HTTP or HTTPS provider reachable from the backend, including internal services. Limit access to trusted users and use one worker behind an authenticated HTTPS reverse proxy with buffering disabled for progress events. In Docker, `127.0.0.1` refers to the container itself.
+
+Compose bind-mounts `./data` from the host into `/data` in the container. To choose another host directory, set `BENCHLEY_DATA_PATH=/opt/benchley/data` in the project's `.env` and grant the container user read/write access there. Changing this path does not move existing data.
+
+Stop the service before copying the entire directory, including `benchley.db`, any SQLite sidecar files, and compressed reports under each task ID. Container removal and recreation leave these files on the host. On restart, unfinished tasks are marked interrupted. Keep access to this directory and its backups private.
+
+See the [Chinese guide](./README.zh-CN.md) for local Python and Node.js setup, configuration, and tests. Model icons are provided by [LobeHub Icons](./frontend/public/THIRD_PARTY_NOTICES.txt).
 
 ## Contribute a test case
 

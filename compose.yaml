@@ -1,0 +1,12 @@
+services:
+  benchley:
+    build: .
+    ports:
+      - "${BENCHLEY_BIND:-127.0.0.1}:${BENCHLEY_PORT:-8000}:8000"
+    environment:
+      BENCHLEY_DATA_DIR: /data
+    volumes:
+      - type: bind
+        source: "${BENCHLEY_DATA_PATH:-./data}"
+        target: /data
+    restart: unless-stopped

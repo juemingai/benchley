@@ -1,0 +1,217 @@
+"""仅监听回环地址的模拟上游。测试用 serve()，手动联调用命令行。"""
+
+import argparse
+import json
+import time
+import uuid
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
+from urllib.parse import parse_qs, urlsplit
+
+MODELS = ("claude-sonnet-4-6", "claude-test-cut", "claude-test-json")
+TOKEN = "benchley-demo"
+
+
+def answer(prompt):
+    for keyword, text in (
+        ("索引", "索引能快速定位记录。查询不必扫描全表。写入需要同时维护索引。"),
+        ("回归测试", "All regression tests passed. A phased rollout is planned for Friday evening."),
+        ("部署成功", "Deployment succeeded. All traffic has been switched over."),
+        ("预算上限", "预算上限 48 万元，验收日期 11月20日。"),
+        ("会议室", "A-305"),
+    ):
+        if keyword in prompt:
+            return text
+    return "灰度发布先让少量用户试用新版本，验证稳定后再逐步放量。"
+
+
+def messages(model, text, uid):
+    usage = dict(input_tokens=21, output_tokens=0, cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    message = dict(
+        id="msg_" + uid,
+        type="message",
+        role="assistant",
+        model=model,
+        content=[],
+        stop_reason=None,
+        stop_sequence=None,
+        usage=usage,
+    )
+    yield dict(type="message_start", message=message)
+    yield dict(type="content_block_start", index=0, content_block=dict(type="text", text=""))
+    for part in (text[:3], text[3:]):
+        yield dict(type="content_block_delta", index=0, delta=dict(type="text_delta", text=part))
+    yield dict(type="content_block_stop", index=0)
+    yield dict(
+        type="message_delta",
+        delta=dict(stop_reason="end_turn", stop_sequence=None),
+        usage=dict(output_tokens=12),
+    )
+    yield dict(type="message_stop")
+
+
+def chat(model, text, uid):
+    chunk = dict(id="chatcmpl-" + uid, object="chat.completion.chunk", created=int(time.time()), model=model)
+    for delta, reason in ((dict(role="assistant"), None), (dict(content=text), None), ({}, "stop")):
+        yield dict(chunk, choices=[dict(index=0, delta=delta, finish_reason=reason)])
+    yield dict(chunk, choices=[], usage=dict(prompt_tokens=21, completion_tokens=12, total_tokens=33))
+    yield "[DONE]"
+
+
+def responses(model, text, uid):
+    response = dict(
+        id="resp_" + uid,
+        object="response",
+        created_at=int(time.time()),
+        model=model,
+        status="in_progress",
+        output=[],
+    )
+    item = dict(id="msg_" + uid, type="message", role="assistant", status="in_progress", content=[])
+    part = dict(type="output_text", text="", annotations=[])
+    location = dict(item_id=item["id"], output_index=0, content_index=0)
+    yield dict(type="response.created", response=response)
+    yield dict(type="response.output_item.added", output_index=0, item=item)
+    yield dict(type="response.content_part.added", part=part, **location)
+    yield dict(type="response.output_text.delta", delta=text, **location)
+    yield dict(type="response.output_text.done", text=text, **location)
+    part = dict(part, text=text)
+    item = dict(item, status="completed", content=[part])
+    yield dict(type="response.content_part.done", part=part, **location)
+    yield dict(type="response.output_item.done", output_index=0, item=item)
+    usage = dict(input_tokens=21, output_tokens=12, total_tokens=33)
+    yield dict(
+        type="response.completed", response=dict(response, status="completed", output=[item], usage=usage)
+    )
+
+
+STREAMS = {"/v1/messages": messages, "/v1/chat/completions": chat, "/v1/responses": responses}
+
+
+class Provider(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        # 不记录客户端传入的地址、密钥或请求内容。
+        pass
+
+    def reply(self, status, data):
+        body = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def error(self, status, message):
+        kind = {401: "authentication_error", 404: "not_found_error", 413: "request_too_large"}.get(
+            status, "invalid_request_error"
+        )
+        self.reply(status, dict(type="error", error=dict(type=kind, message=message)))
+
+    def authorized(self):
+        if self.headers.get("Authorization") == f"Bearer {TOKEN}" or self.headers.get("x-api-key") == TOKEN:
+            return True
+        self.error(401, "Invalid API key")
+        return False
+
+    def do_GET(self):
+        if not self.authorized():
+            return
+        url = urlsplit(self.path)
+        if url.path != "/v1/models":
+            return self.error(404, "Unknown endpoint")
+        query = parse_qs(url.query)
+        try:
+            limit = int(query.get("limit", [100])[0])
+            start = MODELS.index(query["after_id"][0]) + 1 if "after_id" in query else 0
+            if limit < 1:
+                raise ValueError
+        except ValueError:
+            return self.error(400, "Invalid limit or after_id")
+        ids = MODELS[start : start + limit]
+        data = [dict(id=model, type="model", object="model", display_name=model) for model in ids]
+        self.reply(
+            200,
+            dict(
+                data=data,
+                object="list",
+                has_more=start + limit < len(MODELS),
+                first_id=ids[0] if ids else None,
+                last_id=ids[-1] if ids else None,
+            ),
+        )
+
+    def do_POST(self):
+        if not self.authorized():
+            return
+        path = urlsplit(self.path).path
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16 * 1024 * 1024:
+                return self.error(413, "Invalid body length")
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            return self.error(400, "Invalid JSON body")
+        if path == "/v1/messages/count_tokens":
+            return self.reply(200, dict(input_tokens=21))
+        if path not in STREAMS:
+            return self.error(404, "Unknown endpoint")
+        model = body.get("model")
+        if not model:
+            return self.error(400, "Missing model")
+        if model not in MODELS:
+            return self.error(404, "Unknown model")
+        if body.get("stream") is not True:
+            return self.error(400, "Expected stream=true")
+        if path == "/v1/messages":
+            if type(body.get("max_tokens")) is not int or body["max_tokens"] < 0:
+                return self.error(400, "Invalid max_tokens")
+            if not body.get("messages"):
+                return self.error(400, "Missing messages")
+        if model == "claude-test-json":
+            return self.reply(200, dict(model=model, content=[dict(type="text", text="非流式响应")]))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.end_headers()
+        stream = STREAMS[path]
+        prompt = str(body.get("messages", body.get("input")))
+        for seq, event in enumerate(stream(model, answer(prompt), uuid.uuid4().hex)):
+            if stream is responses:
+                event["sequence_number"] = seq
+            data = event if isinstance(event, str) else json.dumps(event, ensure_ascii=False)
+            prefix = "" if stream is chat else f"event: {event['type']}\n"
+            self.wfile.write(f"{prefix}data: {data}\n\n".encode())
+            if seq == {chat: 1, messages: 2, responses: 3}[stream]:  # 已发出第一段正文
+                if model == "claude-test-cut":
+                    return
+                time.sleep(0.02)
+
+
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64  # 覆盖并发稳定性用例的 10 / 20 两档
+
+
+@contextmanager
+def serve(port=0):
+    with Server(("127.0.0.1", port), Provider) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=18789)
+    args = parser.parse_args()
+    with serve(args.port) as base_url:
+        print(f"模拟上游已启动 {base_url}", flush=True)
+        try:
+            Event().wait()
+        except KeyboardInterrupt:
+            pass
