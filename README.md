@@ -42,6 +42,8 @@ The suite adapts the scripts and cases from `testing-anthropic-messages-compat`.
 
 The default address is `127.0.0.1:8000`. The app has shared history and no built-in accounts. Anyone with access can direct requests to any HTTP or HTTPS provider reachable from the backend, including internal services. Limit access to trusted users and use one worker behind an authenticated HTTPS reverse proxy with buffering disabled for progress events. In Docker, `127.0.0.1` refers to the container itself.
 
+`BENCHLEY_ALLOWED_HOSTS` sets the comma-separated list of accepted hostnames without schemes or ports. The default is `localhost,127.0.0.1,[::1]`. For a custom domain, set `BENCHLEY_ALLOWED_HOSTS=benchley.example.com,127.0.0.1` in the project's `.env` for Compose. Keep `127.0.0.1` for the Docker health check. POST requests with an `Origin` header must match the public scheme, host, and port. Forward the original `Host` including any nonstandard port, set `X-Forwarded-Proto` at the proxy, and configure Uvicorn to trust forwarded headers only from that proxy.
+
 Compose bind-mounts `./data` from the host into `/data` in the container. To choose another host directory, set `BENCHLEY_DATA_PATH=/opt/benchley/data` in the project's `.env` and grant the container user read/write access there. Changing this path does not move existing data.
 
 Stop the service before copying the entire directory, including `benchley.db`, any SQLite sidecar files, and compressed reports under each task ID. Container removal and recreation leave these files on the host. On restart, unfinished tasks are marked interrupted. Keep access to this directory and its backups private.

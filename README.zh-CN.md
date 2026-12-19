@@ -65,8 +65,11 @@ docker compose up -d --build --wait
 | 环境变量 | 默认值及用途 |
 | --- | --- |
 | `BENCHLEY_BIND`、`BENCHLEY_PORT` | Compose 在宿主机绑定的地址和端口，默认 `127.0.0.1` 和 `8000` |
+| `BENCHLEY_ALLOWED_HOSTS` | 允许访问的主机名，以英文逗号分隔，不含协议和端口，默认 `localhost,127.0.0.1,[::1]` |
 | `BENCHLEY_DATA_PATH` | Compose 使用的宿主机目录，默认是 `compose.yaml` 所在目录下的 `./data`，整体挂载到容器的 `/data` |
 | `BENCHLEY_DATA_DIR` | 直接运行 Python 服务时默认 `./data`，Compose 容器内固定为 `/data` |
+
+反向代理使用自定义域名时，可在项目根目录的 `.env` 中设置 `BENCHLEY_ALLOWED_HOSTS=benchley.example.com,127.0.0.1`，为 Docker 健康检查保留 `127.0.0.1`。带 `Origin` 的 POST 请求必须与访问地址的协议、主机和端口一致。请让代理保留原始 `Host`（含非默认端口），由代理设置 `X-Forwarded-Proto`，并配置 Uvicorn 仅信任该代理转发的请求头。
 
 ### 数据目录和备份
 
