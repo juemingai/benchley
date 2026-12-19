@@ -1,0 +1,104 @@
+export const protocols = {
+  anthropic: 'Anthropic Messages（原生）',
+  chat: 'OpenAI Chat Completions',
+  responses: 'OpenAI Responses API',
+}
+export const authTypes = { bearer: 'ANTHROPIC_AUTH_TOKEN', 'x-api-key': 'ANTHROPIC_API_KEY' }
+export type Config = {
+  provider: string
+  website: string
+  base_url: string
+  effort: string
+  protocol: keyof typeof protocols
+  auth: keyof typeof authTypes
+}
+export type Task = {
+  id: string
+  config: Config & { header_names: string[] }
+  models: string[]
+  version: number
+  created: number
+  ended: number | null
+  status: 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled'
+  message: string
+}
+export type HistoryItem = Task & { total: number; done: number }
+export type Row = {
+  key: string
+  seq: number
+  model: number
+  id: string
+  title: string
+  dimension: string
+  param: string
+  group: string
+  severity: string
+  applicable: boolean
+  status: 'waiting' | 'running' | 'passed' | 'failed' | 'error' | 'skipped' | 'na' | 'interrupted'
+  duration_ms?: number
+  requests?: number
+  note?: string
+  expected?: string
+  verdict?: string
+  input_tokens?: number | null
+  output_tokens?: number | null
+  cache_read_input_tokens?: number | null
+  cache_creation_input_tokens?: number | null
+  latencies?: (number | null)[][]
+}
+export type Snapshot = Task & { cases: Row[] }
+export type Attempt = {
+  status: number | null
+  label?: string
+  round: number
+  retry: number
+  latency_ms: number
+  ttfb_ms: number | null
+  first_text_ms: number | null
+  first_token_ms: number | null
+  request: { method: string; url: string; body: unknown; headers: Record<string, string> }
+  body: unknown
+  headers: Record<string, string>
+  raw_text: string
+  stream_error?: string
+  error?: string
+}
+export type Result = {
+  attempts: Attempt[]
+  metrics: Record<string, unknown>
+  detail_rows: unknown[]
+  issues: { level: string; message: string }[]
+}
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch('/api/' + path, {
+      signal,
+      ...(body === undefined
+        ? {}
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
+    })
+  } catch {
+    throw new Error('无法连接 Benchley 服务，请检查网络后重试')
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(typeof data.detail === 'string' ? data.detail : '请求失败，HTTP ' + res.status)
+  }
+  return res.json()
+}
+export const fmtDate = (t: number) =>
+  new Date(t * 1000).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+export const ms = (v?: number | null) =>
+  v == null ? '—' : v < 1000 ? v + ' ms' : (v / 1000).toFixed(2) + ' s'
+export const num = (v?: number | null) => (v == null ? '—' : v.toLocaleString('zh-CN'))

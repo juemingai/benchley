@@ -1,0 +1,271 @@
+"""用本机模拟上游跑 API 和存储。限制用例集，避免启动真实子进程及缓存等待。"""
+
+import json
+from unittest.mock import Mock
+from urllib.parse import urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import engine, main
+from tests.mock_provider import MODELS, TOKEN, serve
+
+
+@pytest.fixture(scope="module")
+def upstream():
+    with serve() as url:
+        yield url
+
+
+@pytest.fixture
+def config(tmp_path, monkeypatch, upstream):
+    monkeypatch.setenv("BENCHLEY_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BENCHLEY_ALLOWED_HOSTS", urlsplit(upstream).netloc)
+    return dict(
+        provider="本地模拟",
+        api_key=TOKEN,
+        base_url=upstream + "/v1/",
+        headers={"X-Provider-Key": "secret-demo-header"},
+    )
+
+
+def connect(client, config):
+    response = client.post("/api/connect", json=config)
+    assert response.status_code == 200, response.text
+    return dict(config=config, token=response.json()["token"])
+
+
+def run_inline(self, config, models, specs):
+    tid = self.store.create(config.public(), models, specs)
+    main.run_task(self.store.root, tid, config.model_dump(), models)
+    return tid
+
+
+@pytest.mark.parametrize("auth", ["bearer", "x-api-key"])
+@pytest.mark.parametrize(
+    "protocol,path",
+    [
+        ("anthropic", "/v1/messages"),
+        ("chat", "/v1/chat/completions"),
+        ("responses", "/v1/responses"),
+    ],
+)
+def test_flow(config, auth, protocol, path, monkeypatch):
+    config.update(protocol=protocol, auth=auth)
+    monkeypatch.setattr(main.Workers, "start", run_inline)
+    monkeypatch.setattr(engine, "CASES", [c for c in engine.CASES if c.key == "basic_string"])
+    with TestClient(main.app) as client:
+        assert client.get("/api/health").json() == {"status": "ok"}
+        session = connect(client, config)
+        payload = dict(session, models=list(MODELS))
+        assert client.post("/api/tasks", json=payload).status_code == 400
+        listing = client.post("/api/models", json=session).json()
+        assert listing["models"] == list(MODELS)
+        assert listing["applicable"] == listing["total"] == 1
+        for invalid in (["missing"], [MODELS[0]] * 2):
+            assert client.post("/api/tasks", json=dict(session, models=invalid)).status_code == 400
+        create = client.post("/api/tasks", json=payload)
+        assert create.status_code == 201
+        assert client.post("/api/tasks", json=payload).status_code == 409
+
+        task = "/api/tasks/" + create.json()["id"]
+        snapshot = client.get(task).json()
+        assert snapshot["status"] == "completed"
+        assert [case["status"] for case in snapshot["cases"]] == ["passed", "failed", "failed"]
+        assert "attempts" not in snapshot["cases"][0]
+        history = client.get("/api/tasks").json()
+        assert history[0]["done"] == history[0]["total"] == 3
+        assert "api_key" not in history[0]["config"]
+        assert "headers" not in history[0]["config"]
+        result = client.get(task + "/cases/0/0").json()
+        assert result["output_tokens"] == 12
+        request = result["attempts"][0]["request"]
+        assert request["path"] == path and request["body"]["stream"] is True
+        assert ("authorization" in request["headers"]) == (auth == "bearer")
+        assert ("x-api-key" in request["headers"]) == (auth == "x-api-key")
+        assert "x-provider-key" in request["headers"]
+        assert "索引" in client.get(task + "/cases/1/0").json()["attempts"][0]["raw_text"]
+        assert "非流式响应" in client.get(task + "/cases/2/0").json()["attempts"][0]["raw_text"]
+        for secret in (TOKEN, *config["headers"].values()):
+            assert secret not in json.dumps([history, snapshot, result])
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"provider": " "},
+        {"base_url": "file:///tmp/test"},
+        {"base_url": "https://example.org/v1?"},
+        {"base_url": "https://example.org/v1#"},
+        {"api_key": ""},
+        {"headers": {"Authorization": "forbidden"}},
+        {"headers": {"X-Key": "a", "x-key": "b"}},
+        {"base_url": f"http://user:{TOKEN}@127.0.0.1"},
+        {"protocol": "gemini"},
+        {"effort": "unknown"},
+    ],
+)
+def test_invalid_config(config, invalid):
+    with TestClient(main.app) as client:
+        response = client.post("/api/connect", json=config | invalid)
+        assert response.status_code == 422
+        assert TOKEN not in response.text
+        assert "secret-demo-header" not in response.text
+
+
+def test_connection_guard(config, monkeypatch):
+    with TestClient(main.app) as client:
+        denied = client.post("/api/connect", json=dict(config, api_key="invalid-test-key"))
+        assert denied.status_code == 502 and "401" in denied.text
+        assert "invalid-test-key" not in denied.text
+        session = connect(client, config)
+        for change in ({"api_key": "other"}, {"base_url": "http://127.0.0.1"}, {"headers": {}}):
+            changed = dict(session, config=config | change)
+            assert client.post("/api/models", json=changed).status_code == 409
+            assert client.post("/api/tasks", json=dict(changed, models=[MODELS[0]])).status_code == 409
+        main.app.state.connections[session["token"]]["expires"] = 0
+        assert client.post("/api/models", json=session).status_code == 409
+        monkeypatch.delenv("BENCHLEY_ALLOWED_HOSTS")
+        blocked = client.post("/api/connect", json=config)
+        assert blocked.status_code == 502 and "BENCHLEY_ALLOWED_HOSTS" in blocked.text
+
+
+def test_details_and_sse_after_restart(config):
+    with TestClient(main.app) as client:
+        store = main.app.state.store
+        tid = store.create(main.Provider(**config).public(), [MODELS[0]], main.catalog("anthropic")[:3])
+        task = f"/api/tasks/{tid}"
+        store.update_case(tid, 0, 0)
+        result = dict(
+            status="passed",
+            note="通过",
+            attempts=[{"raw_text": "完整响应"}],
+            cache_read_input_tokens=42,
+            cache_creation_input_tokens=12,
+        )
+        store.update_case(tid, 0, 0, result)
+        store.update_case(tid, 0, 1)
+        snapshot = client.get(task).json()
+        assert snapshot["status"] == "running"
+        assert [c["status"] for c in snapshot["cases"]] == ["passed", "running", "waiting"]
+        assert snapshot["cases"][0]["cache_read_input_tokens"] == 42
+        assert snapshot["cases"][0]["cache_creation_input_tokens"] == 12
+        assert client.get(task + "/cases/0/0").json() == result
+        assert client.get(task + "/cases/0/1").status_code == 404
+
+    with TestClient(main.app) as restarted:
+        saved = restarted.get(task).json()
+        assert saved["status"] == "interrupted"
+        assert [c["status"] for c in saved["cases"]] == ["passed", "interrupted", "interrupted"]
+        assert restarted.get(task + "/cases/0/0").json() == result
+        # 仅补发断线后发生变化的两条用例，避免传输历史原文。
+        stream = restarted.get(task + "/events", headers={"Last-Event-ID": str(snapshot["version"])})
+        assert stream.headers["content-type"].startswith("text/event-stream")
+        assert stream.headers["cache-control"] == "no-store"
+        assert stream.text.startswith(f"id: {saved['version']}\ndata: ")
+        delta = json.loads(stream.text.split("data: ", 1)[1])
+        assert delta["cases"] == saved["cases"][1:]
+        assert delta["status"] == "interrupted"
+        assert "完整响应" not in stream.text
+
+
+def test_sse_stops_on_missing_or_fully_synced_task(config):
+    with TestClient(main.app) as client:
+        assert client.get("/api/tasks/missing/events").status_code == 404
+        store = main.app.state.store
+        tid = store.create(main.Provider(**config).public(), [MODELS[0]], main.catalog("anthropic")[:1])
+        store.update_case(tid, 0, 0, dict(status="passed"))
+        store.finish(tid, "completed")
+        path = f"/api/tasks/{tid}/events"
+        # 仍有未读更新时下发终态，收到终态后浏览器重连应立即结束。
+        response = client.get(path)
+        snapshot = json.loads(response.text.split("data: ", 1)[1])
+        assert snapshot["status"] == "completed"
+        version = snapshot["version"]
+        assert client.get(path, headers={"Last-Event-ID": str(version)}).status_code == 204
+        assert client.get(path, params={"since": version}).status_code == 204
+        assert client.get(path, params={"since": version + 1}).status_code == 204
+
+
+def test_scrub_header_values_without_changing_results():
+    clean = main.scrubber(
+        dict(
+            api_key="secret/key",
+            headers={"X-Flag": "1", "X-Group": "a", "X-Status": "passed", "X-Type": "positive"},
+        )
+    )
+    enums = dict(status="passed", severity="P1", kind="positive", verdict="PASS")
+    response = '{"X-Flag":"1","text":"data 1","count":21}'
+    result = clean(
+        dict(
+            **enums,
+            note="data 1，首字时间 12 ms",
+            attempts=[
+                {
+                    "request": {
+                        "path": "/v1/messages",
+                        "headers": {"X-Flag": "1", "x-GROUP": "a", "Authorization": "Bearer secret/key"},
+                    },
+                    "body": json.loads(response),
+                    "raw_text": response,
+                    "error": "X-Group: a, X-Flag=1, secret%2Fkey",
+                }
+            ],
+        )
+    )
+    assert {key: result[key] for key in enums} == enums
+    assert result["note"] == "data 1，首字时间 12 ms"
+    attempt = result["attempts"][0]
+    assert attempt["request"]["path"] == "/v1/messages"
+    assert set(attempt["request"]["headers"].values()) == {"***"}
+    for body in (attempt["body"], json.loads(attempt["raw_text"])):
+        assert body["X-Flag"] != "1"
+        assert body["text"] == "data 1" and body["count"] == 21
+    assert attempt["error"] == "X-Group: [已隐藏], X-Flag=[已隐藏], [已隐藏]"
+
+
+def test_stop_preserves_completed_cases(config):
+    with TestClient(main.app) as client:
+        workers = main.app.state.workers
+        tid = workers.store.create(
+            main.Provider(**config).public(), [MODELS[0]], main.catalog("anthropic")[:2]
+        )
+        workers.store.update_case(tid, 0, 0, dict(status="passed", attempts=[]))
+        workers.store.update_case(tid, 0, 1)
+        process = Mock()
+        workers.jobs[tid] = process
+        task = f"/api/tasks/{tid}"
+        assert client.post(task + "/stop", json={}).json()["status"] == "cancelled"
+        process.terminate.assert_called_once()
+        workers.monitor(tid, process)
+        saved = client.get(task).json()
+        assert saved["status"] == "cancelled"
+        assert [c["status"] for c in saved["cases"]] == ["passed", "interrupted"]
+        assert client.get(task + "/cases/0/0").json()["status"] == "passed"
+
+
+def test_redacted_attempts_and_worker_failure(config, tmp_path, monkeypatch):
+    raw = "长请求" * 500
+    specs = main.catalog("anthropic")
+
+    def interrupted(cfg, model, start, complete, cancelled):
+        start(specs[0]["key"])
+        echo = cfg["api_key"] + cfg["headers"]["X-Provider-Key"]
+        attempts = [dict(round=i, request={"body": raw}, raw_text=echo) for i in range(10)]
+        complete(specs[0]["key"], dict(status="passed", note=echo, attempts=attempts))
+        raise RuntimeError(echo)
+
+    monkeypatch.setattr(main, "evaluate", interrupted)
+    with TestClient(main.app) as client:
+        provider = main.Provider(**config)
+        tid = main.app.state.store.create(provider.public(), [MODELS[0]], specs)
+        main.run_task(tmp_path, tid, provider.model_dump(), [MODELS[0]])
+        task = client.get(f"/api/tasks/{tid}").json()
+        assert task["status"] == "failed"
+        assert task["cases"][0]["requests"] == 10
+        result = client.get(f"/api/tasks/{tid}/cases/0/0").json()
+        assert [a["round"] for a in result["attempts"]] == list(range(10))
+        assert result["attempts"][0]["request"]["body"] == raw
+        for secret in (TOKEN, *config["headers"].values()):
+            assert secret not in json.dumps([task, result])
+            assert secret.encode() not in (tmp_path / "benchley.db").read_bytes()

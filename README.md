@@ -15,15 +15,29 @@
 
 **Two providers offer the same model. Which API should you use?**
 
-Benchley is an open-source project for evaluating large language models (LLMs) across third-party APIs. The goal is to run the same tests against each provider and generate a report comparing answer quality, latency, reliability, and cost.
+Benchley is a self-hosted web app for testing Claude APIs. Run the same streaming tests against different providers and inspect request traces, parameter behavior, latency, and reported token usage. ChatGPT and Gemini are listed as upcoming model families.
 
-> **Project status** — Benchley is in the design stage. There is no runnable release yet.
+## Quick start
 
-## Planned workflow
+```sh
+docker compose up -d --build --wait
+```
 
-1. **Choose the endpoints.** Record the provider and model ID for each API. Compare the same model across providers or different models on the same task.
-2. **Run a shared test suite.** Reuse the prompts, scoring rules, and request settings. Record timeouts and API errors separately from incorrect answers.
-3. **Review the report.** Compare results side by side, then inspect individual requests to see which cases account for the difference.
+Open [Benchley](http://127.0.0.1:8000), choose Claude, and enter a provider name, API base URL, and key. Select the protocol and authentication method under advanced settings. Test the connection, fetch `/v1/models`, and select the model IDs to evaluate. Progress updates live, and completed cases can be inspected from task history.
+
+**Real requests may incur significant charges.** Tests include long inputs, multiple rounds, and bursts of 10 and 20 concurrent requests. Use the [local mock provider](./tests/README.md) for an offline trial.
+
+## Coverage
+
+The suite adapts the scripts and cases from `testing-anthropic-messages-compat`. The default run excludes the million-token context case. Anthropic Messages supports 175 cases, OpenAI Chat Completions 74, and OpenAI Responses 75. Cases with no equivalent in the selected protocol are excluded from scoring. All normal generation requests require streaming SSE. Metadata endpoints and intentionally malformed requests retain their original behavior.
+
+## Deployment
+
+The default address is `127.0.0.1:8000`. The app has shared history and no built-in accounts. Use one worker behind an authenticated HTTPS reverse proxy with buffering disabled for progress events. Private upstreams must be explicitly allowed in `BENCHLEY_ALLOWED_HOSTS` as comma-separated `host:port` entries.
+
+SQLite and compressed traces live in the `benchley-data` volume. Stop with `docker compose down` to keep data. On restart, completed results remain available and unfinished tasks are marked interrupted. Protect the data volume even though credentials are redacted.
+
+See the [Chinese guide](./README.zh-CN.md) for local Python and Node.js setup, configuration, and tests. Model icons are provided by [LobeHub Icons](./frontend/public/THIRD_PARTY_NOTICES.txt).
 
 ## Contribute a test case
 
