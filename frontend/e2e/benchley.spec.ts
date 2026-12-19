@@ -19,6 +19,48 @@ async function configure(page: Page, provider: string) {
   await expect(page.getByLabel('认证字段')).toHaveValue('bearer')
 }
 
+test('桌面主导航位于内容左侧，切换任务页面时更新选中项', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  const main = page.getByRole('main')
+  const create = nav.getByRole('link', { name: '新建任务' })
+  const history = nav.getByRole('link', { name: '历史任务' })
+  await expect(create).toHaveAttribute('aria-current', 'page')
+  const right = await nav.evaluate((el) => el.getBoundingClientRect().right)
+  const left = await main.evaluate((el) => el.getBoundingClientRect().left)
+  expect(right).toBeLessThanOrEqual(left)
+
+  await history.click()
+  await expect(main.getByRole('heading', { name: '历史任务' })).toBeVisible()
+  await expect(history).toHaveAttribute('aria-current', 'page')
+  await expect(create).not.toHaveAttribute('aria-current', 'page')
+  await create.click()
+  await expect(main.getByRole('heading', { name: '新建任务' })).toBeVisible()
+  await expect(create).toHaveAttribute('aria-current', 'page')
+  await expect(history).not.toHaveAttribute('aria-current', 'page')
+})
+
+test('手机侧边菜单支持按 Esc 恢复焦点，跳转后自动收起', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('/')
+  const open = page.getByRole('button', { name: '打开菜单' })
+  const menu = page.getByRole('dialog')
+  await open.click()
+  await expect(menu.getByRole('button', { name: '关闭菜单' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(open).toBeFocused()
+
+  for (const name of ['历史任务', '新建任务']) {
+    await open.click()
+    await menu.getByRole('link', { name }).click()
+    await expect(menu).toBeHidden()
+    await expect(page.getByRole('heading', { name })).toBeVisible()
+    await expect(page.getByRole('main')).toBeFocused()
+  }
+})
+
 test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await configure(page, '移动端模拟')
@@ -97,7 +139,9 @@ for (const scenario of [
     await expect(progress).toHaveJSProperty('position', 1, { timeout: 40_000 })
     await page.reload()
     await expect(progress).toHaveJSProperty('position', 1)
-    await page.getByRole('navigation').getByRole('link', { name: '历史任务' }).click()
+    const history = page.getByRole('navigation').getByRole('link', { name: '历史任务' })
+    await expect(history).toHaveAttribute('aria-current', 'page')
+    await history.click()
     await page.getByLabel('搜索任务').fill(provider)
     const entry = page.getByRole('link', { name: new RegExp(provider) })
     await expect(entry).toContainText('已完成')

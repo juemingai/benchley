@@ -88,7 +88,7 @@ export function History({ recent = false }: { recent?: boolean }) {
           <div className="sectionhead">
             <h1>历史任务</h1>
             <Button asChild>
-              <a href="#new">新建测试</a>
+              <a href="#new">新建任务</a>
             </Button>
           </div>
           <div className="tools">

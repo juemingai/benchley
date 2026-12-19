@@ -155,7 +155,7 @@ export default function Wizard() {
   return (
     <>
       <div className="sectionhead wizard-head">
-        <h1>新建测试</h1>
+        <h1>新建任务</h1>
         <Stepper step={step} />
       </div>
       {step === 0 ? (
