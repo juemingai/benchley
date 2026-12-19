@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+@AGENTS.md
+
+以上 AGENTS.md 已包含安装、构建、代码风格和分支流程，下文只补充常用命令和跨文件的架构说明。界面文案、注释、报错信息和提交说明均使用中文。
+
+## 常用命令
+
+在仓库根目录激活 `.venv` 后执行。
+
+```sh
+python -m pytest -q                                   # 全部后端测试
+python -m pytest -q tests/test_engine.py::test_catalog  # 单个测试
+python -m pytest -q -k stream                         # 按名称筛选
+ruff check .                                          # Python lint（行宽 110）
+npm --prefix frontend run build                       # tsc 类型检查 + Vite 构建
+npm --prefix frontend run test:e2e -- -g "关键字"      # 单个 Playwright 用例，需先 build
+python3 tests/mock_provider.py --port 18789           # 本地模拟上游，Key 填 benchley-demo
+```
+
+E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/server.py`，需要本机已安装 Chrome（可用 `PLAYWRIGHT_CHANNEL` 改用其他浏览器）。
+
+## 架构
+
+### 请求链路
+
+1. `backend/main.py`：前端先调用 `POST /api/connect`，用 `Provider.fingerprint()` 换取有效期 30 分钟的内存 token，再调用 `/api/models` 和 `/api/tasks`。修改配置后指纹改变，token 随即失效。
+2. `Workers` 以 `spawn` 方式为每个任务启动独立子进程（最多 2 个并发任务），凭据只通过进程参数传递，不写入命令行或数据库。子进程中的 `run_task` 逐个模型调用 `engine.evaluate`。
+3. `backend/engine/__init__.py` 的 `evaluate` 分三个阶段运行用例：先用 4 线程并发执行无依赖用例，再串行执行有 `after=` 依赖的用例，最后串行执行 `exclusive=True` 的性能类用例。
+4. 所有 HTTP 请求都经过 `_Context.send` 到 `transport.do_request`。`send` 负责补全 `model` 和 `stream: true`，遇到 429/529 时指数退避，最多重试 3 次，每次尝试都单独记录在 `attempts` 中。
+5. `transport.do_request` 只允许访问 `/v1/messages`、`/v1/models` 和 `/v1/messages/count_tokens`。它调用 `protocols.generation_body` 把 Messages 请求转换为所选协议，用 `adapters/stream.decode_stream` 把 SSE 还原成 Anthropic Message 形状，交给判分逻辑。
+
+### 用例与协议
+
+- 用例以 Anthropic Messages 格式统一定义在 `engine/cases.py` 的 `CASES` 中。`kind` 取 positive、negative 或 probe。设置了 `rule=` 的用例按 `MODEL_RULES` 和 `detect_family(model)` 动态决定类型，无法识别型号时作为 probe，不计分。
+- 单轮用例通过 `body` 和 `check` 构造请求并判分，由 `checks.judge` 处理。多轮或专项用例（缓存、并发、渠道真伪等）使用 `custom(ctx, r)`，自行写入 `r.rounds` 和 `r.issues`。
+- `protocols._COMMON` 和 `_EXTRA` 列出 OpenAI Chat 和 Responses 协议的适用用例，其余用例标为 `NA`，不发请求。新增用例时需同步判断这里是否适用，并更新 `tests/test_engine.py::test_catalog` 中的总数（目前 176 条，默认套件排除带 `huge` 标签的 1 条）。
+- `engine._record` 把细分判定映射为对外状态：passed、failed、error、skipped 或 na。`reference=True` 和未识别型号的用例显示为 skipped。
+
+### 存储与进度推送
+
+- `backend/store.py`：SQLite（`benchley.db`）只保存任务索引、版本号和用例摘要，完整详情压缩写入 `<data>/<任务ID>/<模型序号>-<用例序号>.json.gz`。必须先写完详情，再更新数据库。
+- 写入前统一经过 `scrubber(config)` 脱敏，覆盖 API Key 和自定义请求头值的原文、URL 编码和 JSON 转义形式。新增持久化字段时也要经过 `clean`。
+- `/api/tasks/{tid}/events` 是 SSE 推送，以 `version` 作为事件 ID，支持断线后从中断处补齐。任务结束后返回 204，让 EventSource 停止重连。服务重启时，`Store.recover()` 会把未完成的任务标为 interrupted。
+
+### 前端
+
+- `frontend/src` 不使用路由库，`main.tsx` 根据 `location.hash` 切换页面：`#history`、`#task/<32 位 hex>`，其余显示新建任务向导。`Report` 懒加载。
+- `api.ts` 封装所有后端调用。`Wizard.tsx` 负责连接、选择模型和启动任务，`Report.tsx` 订阅 SSE 并展示汇总、参数对齐和用例详情。
+- 构建产物 `frontend/dist/` 由 FastAPI 在 `/` 托管，修改前端后需重新 build，后端才能提供新版本。
