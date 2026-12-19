@@ -9,6 +9,7 @@ import httpx
 from . import retention
 from .adapters.stream import decode_stream, read_json
 from .protocols import PATHS, generation_body
+from .response import iter_response_bytes
 
 _KEEP_HEADERS = {"content-type", "request-id", "x-request-id", "retry-after", "cf-ray", "server", "via"}
 _AUTH_HEADERS = {"x-api-key", "authorization"}
@@ -37,6 +38,7 @@ def build_headers(config: dict, extra: dict | None = None, stream: bool = False)
             headers[name.lower()] = value
     if _AUTH_HEADERS.issubset(headers):
         headers.pop("authorization" if config["auth"] == "x-api-key" else "x-api-key")
+    headers["accept-encoding"] = "identity"
     return headers
 
 
@@ -112,21 +114,15 @@ def do_request(
                     for k, v in resp.headers.items()
                     if k in _KEEP_HEADERS or k.startswith("anthropic-ratelimit-")
                 }
-                for chunk in resp.iter_bytes():
-                    if not chunk:
-                        continue
+                for chunk in iter_response_bytes(resp, _MAX_RESPONSE_BYTES):
                     elapsed = time.monotonic() - start
                     now = int(elapsed * 1000)
-                    remaining = _MAX_RESPONSE_BYTES - len(raw)
-                    raw.extend(chunk[:remaining])
+                    raw.extend(chunk)
                     if times and now == times[-1]:
                         ends[-1] = len(raw)
                     else:
                         ends.append(len(raw))
                         times.append(now)
-                    if len(chunk) > remaining:
-                        out["error"] = f"上游响应超过 {_MAX_RESPONSE_BYTES} 字节，仅保留已接收部分"
-                        break
                     if cancelled and cancelled():
                         out["error"] = "任务已取消"
                         break
