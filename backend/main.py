@@ -32,7 +32,10 @@ def run_task(root, tid, config, models):
                 store.update_case(tid, index, indices[key])
 
             def complete(key, result, index=index):
-                store.update_case(tid, index, indices[key], clean(result))
+                if result.get("storage_error"):
+                    store.record_error(tid, index, indices[key], result["note"], result["requests"])
+                else:
+                    store.update_case(tid, index, indices[key], clean(result))
 
             evaluate(config, model, start, complete, lambda: False)
         store.finish(tid, "completed")

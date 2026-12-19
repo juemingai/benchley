@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import random
 import threading
 import time
@@ -305,7 +306,21 @@ def evaluate(
             dependency = ctx.dependency
             del ctx, result  # 释放判分用的完整响应，再等待串行落盘。
             with lock:
-                on_finish(case.key, record)
+                try:
+                    on_finish(case.key, record)
+                except Exception:
+                    # 不重用原响应或异常文本，避免再次触发脱敏错误或泄漏凭据。
+                    failure = {
+                        "status": "error",
+                        "note": "用例详情脱敏或保存失败，未保留请求内容。",
+                        "storage_error": True,
+                        "requests": len(record["attempts"]),
+                        "attempts": [],
+                    }
+                    try:
+                        on_finish(case.key, failure)
+                    except Exception:
+                        logging.error("无法保存用例 %s 的错误摘要", case.key)
                 results[case.key] = dependency
 
         with ThreadPoolExecutor(max_workers=4, thread_name_prefix="benchley-case") as pool:

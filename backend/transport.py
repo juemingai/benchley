@@ -7,7 +7,7 @@ from contextlib import nullcontext
 import httpx
 
 from . import retention
-from .adapters.stream import decode_stream, read_json
+from .adapters.stream import JSONDepthError, decode_stream, read_json
 from .protocols import PATHS, generation_body
 from .response import iter_response_bytes
 
@@ -145,6 +145,8 @@ def do_request(
     if stream and out["status"] == 200 and is_sse:
         try:
             decode_stream(protocol, raw, ends, times, out)
+        except JSONDepthError as exc:
+            out["error"] = out["error"] or str(exc)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError) as exc:
             out["stream_error"] = f"SSE 解析失败：{exc}"
     else:
@@ -152,6 +154,8 @@ def do_request(
             out["stream_error"] = "stream=true 但服务商未返回 text/event-stream"
         try:
             out["body"] = read_json(out["raw_text"])
+        except JSONDepthError as exc:
+            out["error"] = out["error"] or str(exc)
         except (ValueError, RecursionError):
             pass  # HTML 网关错误、非法请求等仍保留原始响应
     return out if for_scoring else retention.preview(out)

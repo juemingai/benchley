@@ -39,6 +39,7 @@ INJECTION_TOKEN_THRESHOLD = 40  # 不传 system 的最小请求总输入 token �
 TOKEN_AUDIT_TOLERANCE = 15  # usage 总输入比 count_tokens 多出的 token 超过该值，判为平台疑似注入（结构性开销容差）
 CONC_PASS_RATE = 95.0  # 并发测试每档成功率通过阈值（%）
 TTL_HIT_RATIO = 0.9  # 1h 过期验证：读取 cache_read ≥ 种子写入 × 该比例且无新写入，才算完整命中
+MAX_CHECK_CHARS = 64 * 1024  # 订单 JSON 长度与推理题单次匹配的字符上限
 
 # 测试重点（检测维度）：汇总页与报告按此分组展示。负向参数校验、错误格式等规范性用例归入“参数验证”的规范性子项。
 DIMENSIONS = ("参数验证", "缓存验证", "提示词注入", "稳定性并发", "渠道真伪")
@@ -425,17 +426,42 @@ def check_quadrant(r, ctx):
     return [("info", "四个象限颜色与位置全部正确")]
 
 
+_SPACES = re.compile(r"\s*")
+_STARS = re.compile(r"\**")
+
+
+def _skip_run(text, pos, pattern):
+    # 一段空白或星号可能跨越多个窗口。匹配时只向前移动，保留完整判分语义。
+    while pos < len(text):
+        end = min(pos + MAX_CHECK_CHARS, len(text))
+        pos = pattern.match(text, pos, end).end()
+        if pos < end:
+            break
+    return pos
+
+
 def check_puzzle(r, ctx):
     text = out_text(r.body)
-    if re.search(r"结论\s*[:：]\s*\**\s*B", text):
-        return [("info", "推理结论正确：B 说真话")]
+    pos = 0
+    while (pos := text.find("结论", pos)) != -1:
+        pos = _skip_run(text, pos + 2, _SPACES)
+        if not text.startswith((":", "："), pos):
+            continue
+        pos = _skip_run(text, pos + 1, _SPACES)
+        pos = _skip_run(text, pos, _STARS)
+        pos = _skip_run(text, pos, _SPACES)
+        if text.startswith("B", pos):
+            return [("info", "推理结论正确：B 说真话")]
     return [("fail", f"推理结论错误或缺失（正确答案：B 说真话），输出末尾：{text[-120:]!r}")]
 
 
 def _json_from_text(text: str):
     text = text.strip()
-    m = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
-    return json.loads(m.group(1) if m else text)
+    if text.startswith("```") and text.endswith("```"):
+        text = text[3:-3].removeprefix("json").strip()
+    if len(text) > MAX_CHECK_CHARS:
+        raise ValueError("订单 JSON 超出长度上限")
+    return json.loads(text)
 
 
 def check_order_json(text: str) -> list:
@@ -512,7 +538,7 @@ def check_ticket(r, ctx):
 def check_max_tokens(limit):
     def check(r, ctx):
         issues = []
-        out = (r.body.get("usage") or {}).get("output_tokens")
+        out = usage_of(r.body)["output"]
         if out is None:
             issues.append(("warn", "usage.output_tokens 缺失，无法核对上限"))
         elif out > limit:
@@ -575,14 +601,13 @@ def check_citations(r, ctx):
 
 
 def check_prewarm(r, ctx):
-    u = r.body.get("usage") or {}
+    u = usage_of(r.body)
     issues = []
     if r.body.get("content"):
         issues.append(("warn", f"max_tokens=0 时 content 应为空，实际 {len(r.body['content'])} 个块"))
-    written = (u.get("cache_creation_input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
+    written = (u["write"] or 0) + (u["read"] or 0)
     if written:
-        issues.append(("info", f"缓存预热生效：cache_creation={u.get('cache_creation_input_tokens')} "
-                               f"cache_read={u.get('cache_read_input_tokens')}"))
+        issues.append(("info", f"缓存预热生效：cache_creation={u['write']} cache_read={u['read']}"))
     else:
         issues.append(("fail", "max_tokens=0 预热请求没有产生缓存写入或读取"))
     return issues
@@ -601,7 +626,9 @@ def check_models_list(r, ctx):
 
 def check_count_tokens(r, ctx):
     n = (r.body or {}).get("input_tokens")
-    return [("info", f"input_tokens={n}")] if isinstance(n, int) else [("fail", "响应缺少 input_tokens")]
+    if type(n) is int and n >= 0:
+        return [("info", f"input_tokens={n}")]
+    return [("fail", "响应缺少有效的 input_tokens")]
 
 
 def check_usage_field(key: str):
@@ -718,11 +745,18 @@ def big_pdf_body(ctx):
 # ---------------------------------------------------------------- multi-round cases
 
 def usage_of(body) -> dict:
-    u = (body or {}).get("usage") or {} if isinstance(body, dict) else {}
-    cc = u.get("cache_creation") or {}
-    return {"input": u.get("input_tokens"), "write": u.get("cache_creation_input_tokens"),
-            "read": u.get("cache_read_input_tokens"), "output": u.get("output_tokens"),
-            "write_1h": cc.get("ephemeral_1h_input_tokens"), "write_5m": cc.get("ephemeral_5m_input_tokens")}
+    def count(key):
+        v = dig(body, "usage." + key)
+        return v if type(v) is int and v >= 0 else None
+
+    return {
+        "input": count("input_tokens"),
+        "write": count("cache_creation_input_tokens"),
+        "read": count("cache_read_input_tokens"),
+        "output": count("output_tokens"),
+        "write_1h": count("cache_creation.ephemeral_1h_input_tokens"),
+        "write_5m": count("cache_creation.ephemeral_5m_input_tokens"),
+    }
 
 
 def total_input(u: dict) -> int:
@@ -1200,7 +1234,7 @@ def token_audit(ctx, r):
         counted = cnt["body"].get("input_tokens") if isinstance(cnt["body"], dict) else None
         ctx.record_round(cnt, f"{name} · count_tokens",
                          f"input_tokens={counted}")
-        if cnt["status"] != 200 or not isinstance(counted, int):
+        if cnt["status"] != 200 or type(counted) is not int or counted < 0:
             r.metrics = {"count_tokens": f"不可用（HTTP {cnt['status']}）"}
             raise SkipCase(f"count_tokens 接口不可用（HTTP {cnt['status']}），无法做 token 审计")
         diffs.append((name, total_input(u), counted, total_input(u) - counted))

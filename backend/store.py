@@ -124,9 +124,12 @@ class Store:
             path = self.file(tid, index, seq)
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
-            with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as f:
-                json.dump(result, f, ensure_ascii=False)
-            os.replace(tmp, path)
+            try:
+                with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as f:
+                    json.dump(result, f, ensure_ascii=False, allow_nan=False)
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
             attempts = result.get("attempts", [])
             latencies = [
                 [a.get(k) for k in ("ttfb_ms", "first_text_ms", "latency_ms")]
@@ -151,8 +154,17 @@ class Store:
                         "verdict",
                     )
                 }
-                | {"requests": len(attempts), "latencies": latencies}
+                | {"requests": len(attempts), "latencies": latencies},
+                allow_nan=False,
             )
+        self._update_index(tid, index, seq, status, summary)
+
+    def record_error(self, tid, index, seq, note, requests):
+        # 即使详情目录不可写，仍能通过 SQLite 发布这条用例的终态。
+        summary = json.dumps({"storage_error": True, "note": note, "requests": requests}, allow_nan=False)
+        self._update_index(tid, index, seq, "error", summary)
+
+    def _update_index(self, tid, index, seq, status, summary):
         with self.db() as db:
             row = db.execute(
                 """UPDATE tasks SET version=version+1
@@ -236,6 +248,9 @@ class Store:
             ).fetchone()
         if not row or not row[0]:
             return None
+        summary = json.loads(row[0])
+        if summary.get("storage_error"):
+            return {**summary, "status": "error", "attempts": []}
         # 兼容旧记录。gzip 尾部的大小会回绕，且可能有多个成员，按实际解压量检查。
         with gzip.open(self.file(tid, index, seq), "rb") as f:
             total = 0
