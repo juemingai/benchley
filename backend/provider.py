@@ -9,7 +9,12 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .response import ResponseTooLarge, iter_response_bytes
 from .transport import build_headers, make_client
+
+_MAX_MODEL_IDS = 2_000
+_MAX_MODEL_PAGE_BYTES = 8_000_000
+_MAX_MODEL_LIST_BYTES = 16 * 1024 * 1024
 
 
 class Provider(BaseModel):
@@ -95,6 +100,7 @@ class Provider(BaseModel):
 def list_models(provider: Provider, probe: bool = False) -> list[str]:
     ids: dict[str, None] = {}
     params = {"limit": "1" if probe else "100"}
+    remaining = _MAX_MODEL_LIST_BYTES
     with make_client(timeout=15) as client:
         for _ in range(100):
             with client.stream(
@@ -105,26 +111,33 @@ def list_models(provider: Provider, probe: bool = False) -> list[str]:
             ) as response:
                 response.raise_for_status()
                 data = bytearray()
-                for chunk in response.iter_bytes():
-                    data.extend(chunk)
-                    if len(data) > 8_000_000:
-                        raise ValueError("模型列表过大，请检查请求地址")
+                try:
+                    for chunk in iter_response_bytes(response, min(remaining, _MAX_MODEL_PAGE_BYTES)):
+                        data.extend(chunk)
+                except ResponseTooLarge:
+                    if remaining <= _MAX_MODEL_PAGE_BYTES and ids:
+                        return list(ids)  # 总预算耗尽，只采纳此前完整的分页。
+                    raise ValueError("模型列表过大，请检查请求地址") from None
+            remaining -= len(data)
+            n = len(ids)
             try:
                 payload = json.loads(data)
                 rows = payload["data"]
                 if not isinstance(rows, list):
                     raise TypeError
-                page = [item["id"] for item in rows]
-                if any(not isinstance(x, str) or not x.strip() or len(x) > 256 for x in page):
-                    raise TypeError
-            except (KeyError, ValueError, TypeError):
+                for item in rows:
+                    model_id = item["id"]
+                    if not isinstance(model_id, str) or not model_id.strip() or len(model_id) > 256:
+                        raise TypeError
+                    ids[model_id] = None
+                    if len(ids) >= _MAX_MODEL_IDS:
+                        return list(ids)
+            except (KeyError, ValueError, TypeError, RecursionError):
                 raise ValueError("上游未返回有效的模型列表，请检查请求地址") from None
-            n = len(ids)
-            ids.update(dict.fromkeys(page))
-            if probe or not payload.get("has_more"):
+            if probe or not remaining or not payload.get("has_more"):
                 return list(ids)
             if len(ids) == n:
                 break
-            cursor = payload.get("last_id") or page[-1]
+            cursor = payload.get("last_id") or rows[-1]["id"]
             params["after_id" if provider.protocol == "anthropic" else "after"] = cursor
     raise ValueError("模型列表分页异常，请检查上游接口")

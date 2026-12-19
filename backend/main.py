@@ -14,10 +14,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .engine import catalog, evaluate
 from .provider import Provider, list_models
-from .store import Store, scrubber
+from .store import DetailTooLarge, Store, scrubber
 
 
 def run_task(root, tid, config, models):
@@ -31,7 +32,10 @@ def run_task(root, tid, config, models):
                 store.update_case(tid, index, indices[key])
 
             def complete(key, result, index=index):
-                store.update_case(tid, index, indices[key], clean(result))
+                if result.get("storage_error"):
+                    store.record_error(tid, index, indices[key], result["note"], result["requests"])
+                else:
+                    store.update_case(tid, index, indices[key], clean(result))
 
             evaluate(config, model, start, complete, lambda: False)
         store.finish(tid, "completed")
@@ -100,6 +104,25 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Benchley", lifespan=lifespan, docs_url=None, redoc_url=None)
+DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+
+
+def allowed_hosts():
+    hosts = os.getenv("BENCHLEY_ALLOWED_HOSTS", "").split(",")
+    return [host.strip() for host in hosts if host.strip()] or DEFAULT_ALLOWED_HOSTS
+
+
+def same_origin(request: Request, origin: str) -> bool:
+    # 浏览器会在 Origin 中省略默认端口，反向代理转发的 Host 可能保留它。
+    scheme = request.url.scheme
+    default_port = ":443" if scheme == "https" else ":80"
+    expected = f"{scheme}://{request.headers['host'].lower()}"
+    try:
+        if request.url.port is None:
+            expected += default_port
+    except ValueError:
+        return False
+    return origin.lower() in (expected, expected.removesuffix(default_port))
 
 
 @app.exception_handler(RequestValidationError)
@@ -117,10 +140,12 @@ async def invalid_input(request, exception):
 
 @app.middleware("http")
 async def api_headers(request: Request, call_next):
-    if request.method == "POST" and not request.headers.get("content-type", "").startswith(
-        "application/json"
-    ):
-        return JSONResponse({"detail": "请求需要使用 JSON"}, status_code=415)
+    if request.method == "POST":
+        origins = request.headers.getlist("origin")
+        if origins and (len(origins) != 1 or not same_origin(request, origins[0])):
+            return JSONResponse({"detail": "不允许跨源请求"}, status_code=403)
+        if not request.headers.get("content-type", "").startswith("application/json"):
+            return JSONResponse({"detail": "请求需要使用 JSON"}, status_code=415)
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
@@ -128,6 +153,10 @@ async def api_headers(request: Request, call_next):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
     return response
+
+
+# 后注册的中间件先执行，确保同源校验只使用已验证的 Host。
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts(), www_redirect=False)
 
 
 class Connected(BaseModel):
@@ -224,7 +253,10 @@ def stop(tid: str):
 
 @app.get("/api/tasks/{tid}/cases/{index}/{seq}")
 def detail(tid: str, index: int, seq: int):
-    result = app.state.store.detail(tid, index, seq)
+    try:
+        result = app.state.store.detail(tid, index, seq)
+    except DetailTooLarge as exc:
+        raise HTTPException(413, str(exc)) from None
     if result is None:
         raise HTTPException(404, "该用例尚无可用详情")
     return result

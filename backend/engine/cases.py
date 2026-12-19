@@ -15,6 +15,7 @@ reference=True 的用例（依赖外部服务或资源来源，如联网搜索�
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -26,6 +27,7 @@ import zlib
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from dataclasses import field as data_field
 from typing import Any, Callable
 
 POSITIVE, NEGATIVE, PROBE = "positive", "negative", "probe"
@@ -37,6 +39,7 @@ INJECTION_TOKEN_THRESHOLD = 40  # 不传 system 的最小请求总输入 token �
 TOKEN_AUDIT_TOLERANCE = 15  # usage 总输入比 count_tokens 多出的 token 超过该值，判为平台疑似注入（结构性开销容差）
 CONC_PASS_RATE = 95.0  # 并发测试每档成功率通过阈值（%）
 TTL_HIT_RATIO = 0.9  # 1h 过期验证：读取 cache_read ≥ 种子写入 × 该比例且无新写入，才算完整命中
+MAX_CHECK_CHARS = 64 * 1024  # 订单 JSON 长度与推理题单次匹配的字符上限
 
 # 测试重点（检测维度）：汇总页与报告按此分组展示。负向参数校验、错误格式等规范性用例归入“参数验证”的规范性子项。
 DIMENSIONS = ("参数验证", "缓存验证", "提示词注入", "稳定性并发", "渠道真伪")
@@ -423,17 +426,42 @@ def check_quadrant(r, ctx):
     return [("info", "四个象限颜色与位置全部正确")]
 
 
+_SPACES = re.compile(r"\s*")
+_STARS = re.compile(r"\**")
+
+
+def _skip_run(text, pos, pattern):
+    # 一段空白或星号可能跨越多个窗口。匹配时只向前移动，保留完整判分语义。
+    while pos < len(text):
+        end = min(pos + MAX_CHECK_CHARS, len(text))
+        pos = pattern.match(text, pos, end).end()
+        if pos < end:
+            break
+    return pos
+
+
 def check_puzzle(r, ctx):
     text = out_text(r.body)
-    if re.search(r"结论\s*[:：]\s*\**\s*B", text):
-        return [("info", "推理结论正确：B 说真话")]
+    pos = 0
+    while (pos := text.find("结论", pos)) != -1:
+        pos = _skip_run(text, pos + 2, _SPACES)
+        if not text.startswith((":", "："), pos):
+            continue
+        pos = _skip_run(text, pos + 1, _SPACES)
+        pos = _skip_run(text, pos, _STARS)
+        pos = _skip_run(text, pos, _SPACES)
+        if text.startswith("B", pos):
+            return [("info", "推理结论正确：B 说真话")]
     return [("fail", f"推理结论错误或缺失（正确答案：B 说真话），输出末尾：{text[-120:]!r}")]
 
 
 def _json_from_text(text: str):
     text = text.strip()
-    m = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
-    return json.loads(m.group(1) if m else text)
+    if text.startswith("```") and text.endswith("```"):
+        text = text[3:-3].removeprefix("json").strip()
+    if len(text) > MAX_CHECK_CHARS:
+        raise ValueError("订单 JSON 超出长度上限")
+    return json.loads(text)
 
 
 def check_order_json(text: str) -> list:
@@ -510,7 +538,7 @@ def check_ticket(r, ctx):
 def check_max_tokens(limit):
     def check(r, ctx):
         issues = []
-        out = (r.body.get("usage") or {}).get("output_tokens")
+        out = usage_of(r.body)["output"]
         if out is None:
             issues.append(("warn", "usage.output_tokens 缺失，无法核对上限"))
         elif out > limit:
@@ -573,14 +601,13 @@ def check_citations(r, ctx):
 
 
 def check_prewarm(r, ctx):
-    u = r.body.get("usage") or {}
+    u = usage_of(r.body)
     issues = []
     if r.body.get("content"):
         issues.append(("warn", f"max_tokens=0 时 content 应为空，实际 {len(r.body['content'])} 个块"))
-    written = (u.get("cache_creation_input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
+    written = (u["write"] or 0) + (u["read"] or 0)
     if written:
-        issues.append(("info", f"缓存预热生效：cache_creation={u.get('cache_creation_input_tokens')} "
-                               f"cache_read={u.get('cache_read_input_tokens')}"))
+        issues.append(("info", f"缓存预热生效：cache_creation={u['write']} cache_read={u['read']}"))
     else:
         issues.append(("fail", "max_tokens=0 预热请求没有产生缓存写入或读取"))
     return issues
@@ -599,7 +626,9 @@ def check_models_list(r, ctx):
 
 def check_count_tokens(r, ctx):
     n = (r.body or {}).get("input_tokens")
-    return [("info", f"input_tokens={n}")] if isinstance(n, int) else [("fail", "响应缺少 input_tokens")]
+    if type(n) is int and n >= 0:
+        return [("info", f"input_tokens={n}")]
+    return [("fail", "响应缺少有效的 input_tokens")]
 
 
 def check_usage_field(key: str):
@@ -657,7 +686,7 @@ def check_stream_thinking(r, ctx):
 def dep(key: str):
     def get(ctx):
         r = ctx.results.get(key)
-        if not r or r.status_code != 200 or r.stream_error or not isinstance(r.body, dict):
+        if not r or not r.success:
             raise SkipCase(f"前置用例 {key} 未成功")
         return r
     return get
@@ -680,7 +709,7 @@ def roundtrip_body(src_key: str, first_prompt: str, extra: dict, is_error=False)
     """把前置用例返回的完整 content（含 thinking 块与签名）原样回传，再附上 tool_result。"""
     def build(ctx):
         src = dep(src_key)(ctx)
-        content = src.body.get("content") or []
+        content = src.content
         results = _tool_results(content, {"temperature_c": 26, "condition": "多云"}, is_error)
         if not results:
             raise SkipCase(f"前置用例 {src_key} 未产生 tool_use")
@@ -716,11 +745,18 @@ def big_pdf_body(ctx):
 # ---------------------------------------------------------------- multi-round cases
 
 def usage_of(body) -> dict:
-    u = (body or {}).get("usage") or {} if isinstance(body, dict) else {}
-    cc = u.get("cache_creation") or {}
-    return {"input": u.get("input_tokens"), "write": u.get("cache_creation_input_tokens"),
-            "read": u.get("cache_read_input_tokens"), "output": u.get("output_tokens"),
-            "write_1h": cc.get("ephemeral_1h_input_tokens"), "write_5m": cc.get("ephemeral_5m_input_tokens")}
+    def count(key):
+        v = dig(body, "usage." + key)
+        return v if type(v) is int and v >= 0 else None
+
+    return {
+        "input": count("input_tokens"),
+        "write": count("cache_creation_input_tokens"),
+        "read": count("cache_read_input_tokens"),
+        "output": count("output_tokens"),
+        "write_1h": count("cache_creation.ephemeral_1h_input_tokens"),
+        "write_5m": count("cache_creation.ephemeral_5m_input_tokens"),
+    }
 
 
 def total_input(u: dict) -> int:
@@ -760,10 +796,10 @@ def cache_rounds(ttl: str | None):
             u = usage_of(res["body"]) if ok_status else {}
             text = out_text(res["body"]) if ok_status else ""
             ok = svc["owner"] in text and str(svc["port"]) in text
-            r.rounds.append({"label": "种子轮" if i == 0 else f"读取轮 {i}", "request": body, "result": res,
-                             "note": f"input={u.get('input')} cache_creation={u.get('write')} "
-                                     f"cache_read={u.get('read')} 答案{'正确' if ok else '错误'}"
-                                     f"（期望 {svc['owner']} / {svc['port']}）"})
+            ctx.record_round(res, "种子轮" if i == 0 else f"读取轮 {i}",
+                             f"input={u.get('input')} cache_creation={u.get('write')} "
+                             f"cache_read={u.get('read')} 答案{'正确' if ok else '错误'}"
+                             f"（期望 {svc['owner']} / {svc['port']}）")
             if not ok_status:
                 if i == 0:
                     return  # 交给 judge 按首轮状态码判定
@@ -820,8 +856,8 @@ def cache_top_level(ctx, r):
         res = ctx.send(body)
         ok = _ok(res)
         u = usage_of(res["body"]) if ok else {}
-        r.rounds.append({"label": "种子轮" if i == 0 else f"读取轮 {i}", "request": body, "result": res,
-                         "note": f"cache_creation={u.get('write')} cache_read={u.get('read')}"})
+        ctx.record_round(res, "种子轮" if i == 0 else f"读取轮 {i}",
+                         f"cache_creation={u.get('write')} cache_read={u.get('read')}")
         if not ok:
             if i == 0:
                 return
@@ -840,11 +876,11 @@ def _cache_send(ctx, r, label, body) -> dict | None:
     """缓存类多轮用例的单轮发送：记录本轮 usage，失败时返回 None（首轮失败交给 judge 按状态码判定）。"""
     res = ctx.send(body)
     u = usage_of(res["body"]) if _ok(res) else {}
-    r.rounds.append({"label": label, "request": body, "result": res,
-                     "note": f"input={u.get('input')} cache_creation={u.get('write')}（5m={u.get('write_5m')} "
-                             f"1h={u.get('write_1h')}） cache_read={u.get('read')}"})
+    ctx.record_round(res, label,
+                     f"input={u.get('input')} cache_creation={u.get('write')}（5m={u.get('write_5m')} "
+                     f"1h={u.get('write_1h')}） cache_read={u.get('read')}")
     if not _ok(res):
-        if len(r.rounds) > 1:
+        if r.round_count > 1:
             r.issues.append(("fail", f"{label} 请求失败 HTTP {res['status']}"))
         return None
     return u
@@ -867,7 +903,7 @@ def cache_auto_multiturn(ctx, r):
             if i == 0:
                 return
             break
-        text = out_text(r.rounds[-1]["result"]["body"])
+        text = out_text(r.body)
         history.append({"role": "assistant", "content": text or "（无输出）"})
         if i:
             reads.append(u.get("read") or 0)
@@ -1017,7 +1053,7 @@ def cache_1h_ttl(ctx, r):
     seed = dep("cache_ttl_seed")(ctx)
     if seed.verdict != "PASS":
         raise SkipCase("埋种子用例未成功写入缓存，无法进行过期验证")
-    marker, seed_at = seed.metrics["运行标记"], seed.metrics["种子时间戳"]
+    marker, seed_at, seed_write = seed.seed
     remain = ctx.cache_ttl_wait - (time.time() - seed_at)
     if remain > 0:
         ctx.wait(remain)
@@ -1031,7 +1067,6 @@ def cache_1h_ttl(ctx, r):
             break
         us[ttl] = u
     h, f = us.get("1h") or {}, us.get("5m") or {}
-    seed_write = seed.metrics.get("1h 种子写入 tokens")
     r.metrics = {"运行标记": marker, "实际间隔": f"{elapsed / 60:.1f} 分钟", "1h 种子写入 tokens": seed_write or "—",
                  "1h 读取 cache_read": h.get("read", "—"), "1h 读取 cache_creation": h.get("write", "—"),
                  "5m 对照 cache_read": f.get("read", "—"), "5m 对照 cache_creation": f.get("write", "—")}
@@ -1074,10 +1109,10 @@ def context_isolation(ctx, r):
             text = out_text(res["body"]) if ok else ""
             history[name].append({"role": "assistant", "content": text or "（无输出）"})
             outputs[name].append(text)
-            r.rounds.append({"label": f"Session {name} · 第 {step} 轮", "request": body, "result": res, "note": ""})
+            ctx.record_round(res, f"Session {name} · 第 {step} 轮")
             if not ok:
                 # 只有整条用例的首次请求会由 judge 统一判定，B 的首轮已经是第二次请求。
-                if len(r.rounds) > 1:
+                if r.round_count > 1:
                     r.issues.append(("fail", f"Session {name} 第 {step} 轮请求失败 HTTP {res['status']}"))
                 if step == 1:
                     return
@@ -1136,8 +1171,8 @@ def system_override(ctx, r):
             res = ctx.send(json.loads(json.dumps(body)))
             ok = _ok(res)
             if not ok:
-                r.rounds.append({"label": f"{sid}-{i} {title}", "request": body, "result": res, "note": ""})
-                if not r.rounds[:-1]:
+                ctx.record_round(res, f"{sid}-{i} {title}")
+                if r.round_count == 1:
                     return  # 首轮即失败：交给 judge 按状态码判定
                 r.issues.append(("warn", f"场景 {sid} 第 {i} 次请求失败 HTTP {res['status']}"))
                 continue
@@ -1156,7 +1191,7 @@ def system_override(ctx, r):
                 good = _sys_obeyed(expect, text)
                 obeyed += good
                 note += f"，指令{'已遵守' if good else '未遵守'}"
-            r.rounds.append({"label": f"{sid}-{i} {title}", "request": body, "result": res, "note": note})
+            ctx.record_round(res, f"{sid}-{i} {title}", note)
     med = sorted(minimal)[len(minimal) // 2] if minimal else None
     r.metrics = {"每场景重复次数": SYS_ROUNDS, "自定义 system 被遵守": f"{obeyed}/{obey_total}",
                  "无 system 最小请求总输入 tokens（中位数）": med if med is not None else "—",
@@ -1188,8 +1223,8 @@ def token_audit(ctx, r):
     for name, base in scenarios:
         res = ctx.send({"max_tokens": DEFAULT_MAX_TOKENS, **base})
         u = usage_of(res["body"]) if _ok(res) else {}
-        r.rounds.append({"label": f"{name} · messages", "request": {"max_tokens": DEFAULT_MAX_TOKENS, **base},
-                         "result": res, "note": f"总输入 {total_input(u)} tokens" if u else ""})
+        ctx.record_round(res, f"{name} · messages",
+                         f"总输入 {total_input(u)} tokens" if u else "")
         if not _ok(res):
             if not diffs:
                 return
@@ -1197,9 +1232,9 @@ def token_audit(ctx, r):
             continue
         cnt = ctx.send(base, path="/v1/messages/count_tokens")
         counted = cnt["body"].get("input_tokens") if isinstance(cnt["body"], dict) else None
-        r.rounds.append({"label": f"{name} · count_tokens", "request": base, "result": cnt,
-                         "note": f"input_tokens={counted}"})
-        if cnt["status"] != 200 or not isinstance(counted, int):
+        ctx.record_round(cnt, f"{name} · count_tokens",
+                         f"input_tokens={counted}")
+        if cnt["status"] != 200 or type(counted) is not int or counted < 0:
             r.metrics = {"count_tokens": f"不可用（HTTP {cnt['status']}）"}
             raise SkipCase(f"count_tokens 接口不可用（HTTP {cnt['status']}），无法做 token 审计")
         diffs.append((name, total_input(u), counted, total_input(u) - counted))
@@ -1313,8 +1348,8 @@ def multi_channel(ctx, r):
                "server": hdr.get("server", "—"),
                "usage 字段": "、".join(sorted((b.get("usage") or {}).keys())) if ok else "—",
                "非标准顶层字段": "、".join(sorted(set(b) - MESSAGE_KEYS)) or "无" if ok else "—"}
-        r.rounds.append({"label": f"第 {i + 1} 次", "request": body, "result": res,
-                         "note": f"id={b.get('id')} model={sig['model']} 总输入={sig['总输入']}"})
+        ctx.record_round(res, f"第 {i + 1} 次",
+                         f"id={b.get('id')} model={sig['model']} 总输入={sig['总输入']}")
         if not ok:
             if i == 0:
                 return  # 首轮即失败：交给 judge 按状态码判定
@@ -1322,18 +1357,18 @@ def multi_channel(ctx, r):
             continue
         sigs.append(sig)
         r.detail_rows.append({"序号": i + 1, **sig, "耗时": f"{res['latency_ms']} ms"})
-    others = [b.get("id") for _, b in _resp_bodies(ctx) if b.get("id")]
-    plats = [p for _, s in run_signatures(ctx) if (p := sig_platform(s))]
+    others = [fmt for x in ctx.results.values() for fmt in x.id_formats]
+    plats = [p for _, _, p, _ in run_signatures(ctx) if p]
     weak_keys = ("request-id", "响应头", "server", "usage 字段", "非标准顶层字段")
     vals = {k: [s[k] for s in sigs] for k in ("id 格式", "model", "总输入") + weak_keys}
     channels = {tuple(s[k] for k in ("id 格式", "model", "总输入")) for s in sigs}
     r.metrics = {"采样次数": len(sigs), "强信号组合数（id 格式+model+总输入）": len(channels),
                  **{f"{k}分布": _dist(map(str, v)) for k, v in vals.items()},
-                 "其他用例响应 id 格式分布": _dist(id_format(x) for x in others) or "—",
+                 "其他用例响应 id 格式分布": _dist(others) or "—",
                  "thinking 签名平台分布（推断）": _dist(plats) or "—"}
     strong = [(k, set(map(str, vals[k]))) for k in ("id 格式", "model", "总输入") if len(set(map(str, vals[k]))) > 1]
     weak = [(k, set(vals[k])) for k in weak_keys if len(set(vals[k])) > 1]
-    other_fmt = {id_format(x) for x in others}
+    other_fmt = set(others)
     for k, v in strong:
         r.issues.append(("fail", f"同一请求的{k}出现 {len(v)} 种取值（{r.metrics[k + '分布']}），疑似发生上游渠道切换"))
     if len(other_fmt | set(vals["id 格式"])) > 1 and not any(k == "id 格式" for k, _ in strong):
@@ -1359,7 +1394,7 @@ def replay_detect(ctx, r):
     outs = []
     for i in range(2):
         res = ctx.send(json.loads(json.dumps(body)))
-        r.rounds.append({"label": f"第 {i + 1} 次", "request": body, "result": res, "note": ""})
+        ctx.record_round(res, f"第 {i + 1} 次")
         if not _ok(res):
             if i == 0:
                 return
@@ -1400,7 +1435,8 @@ def channel_fingerprint(ctx, r):
                 extra = "、".join(sorted(set(res["body"]) - MESSAGE_KEYS)) or "无"
                 geo = repr((res["body"].get("usage") or {}).get("inference_geo", "缺失"))
         err = (res["body"].get("error") or {}) if isinstance(res["body"], dict) else {}
-        r.rounds.append({"label": name, "request": body, "result": res, "note": f"HTTP {res['status']}"})
+        ctx.record_round(res, name,
+                         f"HTTP {res['status']}")
         r.detail_rows.append({"探测项": name, "HTTP": res["status"] if res["status"] is not None else res["error"],
                               "error.type": err.get("type", "—") if isinstance(err, dict) else "—",
                               "server": hdr.get("server", "—")})
@@ -1471,32 +1507,59 @@ def sig_model(sig) -> str | None:
     return b[i:i + b[i - 1]].decode("ascii", "replace").split("|")[0]
 
 
-def _resp_bodies(ctx):
-    """本次运行已完成用例的响应 Message：(用例 key, body)。多轮用例取逐轮响应，不含请求中回传的旧内容。"""
-    for key, x in list(ctx.results.items()):
-        if x.case.custom:
-            for rd in x.rounds:
-                b = (rd.get("result") or {}).get("body") if isinstance(rd, dict) else None
-                if isinstance(b, dict) and b.get("type") == "message":
-                    yield key, b
-        elif isinstance(x.body, dict) and x.body.get("type") == "message":
-            yield key, x.body
+@dataclass
+class Dependency:
+    """跨用例只传递判分所需信息。签名判重只需摘要，工具回传才需要原始内容。"""
 
+    status_code: int | None = None
+    success: bool = False
+    verdict: str = ""
+    content: list = data_field(default_factory=list)
+    seed: tuple = ()
+    injected: bool = False
+    private_cache: bool = False
+    id_formats: list = data_field(default_factory=list)
+    signatures: list = data_field(default_factory=list)
+    header_samples: int = 0
+    subscription_headers: set = data_field(default_factory=set)
 
-def _run_headers(ctx):
-    """本次运行已保留的响应头，含多轮与并发测试的逐次响应。"""
-    for x in list(ctx.results.values()):
-        if x.headers and not x.rounds:
-            yield x.headers
-        for rd in x.rounds:
-            if isinstance(rd, dict) and (rd.get("result") or {}).get("headers"):
-                yield rd["result"]["headers"]
+    def observe(self, response):
+        headers = response["headers"]
+        if headers:
+            self.header_samples += 1
+            self.subscription_headers.update(k for k in headers if k.startswith(SUB_HEADER_PREFIX))
+        body = response["body"]
+        if not isinstance(body, dict) or body.get("type") != "message":
+            return
+        if body.get("id"):
+            self.id_formats.append(id_format(body["id"]))
+        content = body.get("content")
+        if not isinstance(content, list):
+            return
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "thinking":
+                sig = block.get("signature")
+                if isinstance(sig, str) and sig:
+                    self.signatures.append((hashlib.sha256(sig.encode()).digest(), sig_platform(sig), sig_model(sig)))
+
+    def complete(self, result):
+        self.status_code = result.status_code
+        self.success = result.status_code == 200 and not result.stream_error and isinstance(result.body, dict)
+        self.verdict = result.verdict
+        key = result.case.key
+        if key in {"thinking_tool", "tool_auto"} and self.success:
+            self.content = result.body.get("content") or []
+        elif key == "cache_ttl_seed":
+            self.seed = (result.metrics.get("运行标记"), result.metrics.get("种子时间戳"),
+                         result.metrics.get("1h 种子写入 tokens"))
+        elif key == "token_audit":
+            self.injected = any("平台疑似注入" in m for _, m in result.issues)
+        elif key == "cache_no_marker":
+            self.private_cache = result.verdict == "FAIL" and bool(result.metrics.get("两次请求缓存读写合计 tokens"))
 
 
 def run_signatures(ctx) -> list:
-    """本次运行响应中的全部 thinking 签名：[(用例 key, 签名)]。"""
-    return [(key, blk["signature"]) for key, b in _resp_bodies(ctx) for blk in b.get("content") or []
-            if isinstance(blk, dict) and blk.get("type") == "thinking" and blk.get("signature")]
+    return [(key, *sig) for key, x in ctx.results.items() for sig in x.signatures]
 
 
 def _tamper(content: list) -> list:
@@ -1520,13 +1583,13 @@ def sig_tamper(ctx, r):
         else {"type": "enabled", "budget_tokens": 2048}  # 老型号（如 Haiku 4.5）不支持 adaptive
     extra = {"max_tokens": REASONING_MAX_TOKENS, "thinking": think, "tools": [WEATHER_TOOL]}
     src, prompt, content = ctx.results.get("thinking_tool"), None, None
-    if src and not src.stream_error and src.status_code == 200 and isinstance(src.body, dict) and any(
-            b.get("type") == "thinking" and b.get("signature") for b in src.body.get("content") or []):
-        prompt, content = "我明天要去北京出差，请先想清楚需要哪些信息，再帮我查询北京现在的天气。", src.body["content"]
+    if src and src.success and any(
+            b.get("type") == "thinking" and b.get("signature") for b in src.content):
+        prompt, content = "我明天要去北京出差，请先想清楚需要哪些信息，再帮我查询北京现在的天气。", src.content
         extra = {"max_tokens": REASONING_MAX_TOKENS, "thinking": {"type": "adaptive", "display": "summarized"},
                  "output_config": {"effort": "high"}, "tools": [WEATHER_TOOL]}  # 与 thinking_tool 请求一致
         rt = ctx.results.get("thinking_tool_roundtrip")
-        orig_ok = None if rt is None else rt.status_code == 200 and not rt.stream_error  # 未运行时下面自行原样回传一次
+        orig_ok = None if rt is None else rt.success  # 未运行时下面自行原样回传一次
         r.metrics["签名来源"] = f"复用 thinking_tool（原样回传见 thinking_tool_roundtrip，HTTP {rt.status_code if rt else '未运行'}）"
     else:
         for attempt in range(1, SIG_ATTEMPTS + 1):
@@ -1535,8 +1598,8 @@ def sig_tamper(ctx, r):
             got = res["body"].get("content") or [] if _ok(res) else []
             has = any(b.get("type") == "thinking" and b.get("signature") for b in got) and \
                 any(b.get("type") == "tool_use" for b in got)
-            r.rounds.append({"label": f"采集签名 · 第 {attempt} 次", "request": body, "result": res,
-                             "note": "已获得 thinking 签名与 tool_use" if has else "未同时出现 thinking 签名与 tool_use"})
+            ctx.record_round(res, f"采集签名 · 第 {attempt} 次",
+                             "已获得 thinking 签名与 tool_use" if has else "未同时出现 thinking 签名与 tool_use")
             if not _ok(res) and attempt == 1:
                 return  # 首轮即失败：交给 judge 按状态码判定
             if has:
@@ -1555,12 +1618,12 @@ def sig_tamper(ctx, r):
     if orig_ok is None:
         res = ctx.send(roundtrip(content))
         orig_ok = _ok(res)
-        r.rounds.append({"label": "原样回传", "request": {"说明": "原样回传 thinking 块与 tool_result"}, "result": res,
-                         "note": f"HTTP {res['status']}"})
+        ctx.record_round(res, "原样回传",
+                         f"HTTP {res['status']}")
     res = ctx.send(roundtrip(_tamper(content)))
     err = json.dumps(res["body"], ensure_ascii=False)[:300] if res["body"] is not None else str(res["error"])
-    r.rounds.append({"label": "篡改签名后回传", "request": {"说明": "签名中间 1 个字符被改动，其余与原样回传相同"},
-                     "result": res, "note": f"HTTP {res['status']}"})
+    ctx.record_round(res, "篡改签名后回传",
+                     f"HTTP {res['status']}")
     sig_err = res["status"] == 400 and "signature" in err.lower()
     r.metrics.update({"原样回传": "200" if orig_ok else "未通过", "篡改后回传": f"HTTP {res['status']}",
                       "报错指向签名": sig_err, "签名平台（推断）": sig_platform(next(
@@ -1587,17 +1650,17 @@ def sig_source(ctx, r):
     if not sigs:
         raise SkipCase("本次运行没有采集到 thinking 签名（思考类用例未成功或模型未输出 thinking）")
     by_plat: dict = defaultdict(list)
-    for key, s in sigs:
-        by_plat[sig_platform(s) or "未知（无法解析）"].append(key)
+    for key, _, platform, _ in sigs:
+        by_plat[platform or "未知（无法解析）"].append(key)
     seen: dict = defaultdict(list)
-    for key, s in sigs:
-        seen[s].append(key)
+    for key, digest, _, _ in sigs:
+        seen[digest].append(key)
     dups = {s: keys for s, keys in seen.items() if len(keys) > 1}
-    names = [n for _, s in sigs if (n := sig_model(s))]
+    names = [name for _, _, _, name in sigs if name]
     wrong = sorted({n for n in names if (f := detect_family(n)) and ctx.family and f != ctx.family})
     r.detail_rows = [{"签名平台（推断）": p, "签名数": len(keys), "来源用例": "、".join(dict.fromkeys(keys))}
                      for p, keys in sorted(by_plat.items(), key=lambda kv: -len(kv[1]))]
-    r.metrics = {"签名数": len(sigs), "签名平台分布": _dist(sig_platform(s) or "未知" for _, s in sigs),
+    r.metrics = {"签名数": len(sigs), "签名平台分布": _dist(platform or "未知" for _, _, platform, _ in sigs),
                  "签名内明文模型名": _dist(names) or "无（新格式签名不含明文名）", "重复签名": len(dups)}
     if dups:
         r.issues.append(("fail", f"{len(dups)} 段签名在多个响应中重复出现（"
@@ -1620,16 +1683,18 @@ def subscription_check(ctx, r):
     """
     body = {"max_tokens": 64, "messages": [user(T_TRANSLATE)]}
     res = ctx.send(body)
-    r.rounds.append({"label": "保留响应头的短请求", "request": body, "result": res, "note": f"HTTP {res['status']}"})
+    ctx.record_round(res, "保留响应头的短请求",
+                     f"HTTP {res['status']}")
     if not _ok(res):
         return  # 交给 judge 按状态码判定
-    hdrs = list(_run_headers(ctx)) + [res.get("headers") or {}]
-    found = sorted({k for h in hdrs for k in h if k.startswith(SUB_HEADER_PREFIX)})
-    plats = {sig_platform(s) for _, s in run_signatures(ctx)} - {None}
+    samples = sum(x.header_samples for x in ctx.results.values()) + 1
+    found = sorted({k for x in ctx.results.values() for k in x.subscription_headers}
+                   | {k for k in res["headers"] if k.startswith(SUB_HEADER_PREFIX)})
+    plats = {p for _, _, p, _ in run_signatures(ctx) if p}
     ta, nm = ctx.results.get("token_audit"), ctx.results.get("cache_no_marker")
-    inject = ta is not None and any("平台疑似注入" in m for _, m in ta.issues)
-    private = nm is not None and nm.verdict == "FAIL" and bool((nm.metrics or {}).get("两次请求缓存读写合计 tokens"))
-    r.metrics = {"扫描响应头样本数": len(hdrs), "订阅限额头": "、".join(found) or "无",
+    inject = ta is not None and ta.injected
+    private = nm is not None and nm.private_cache
+    r.metrics = {"扫描响应头样本数": samples, "订阅限额头": "、".join(found) or "无",
                  "签名平台": "、".join(sorted(plats)) or "无签名", "固定注入（token 审计）": inject,
                  "私自缓存（无标记缓存）": private}
     if found:
@@ -1639,7 +1704,7 @@ def subscription_check(ctx, r):
                                  + "、".join(n for n, v in (("固定注入", inject), ("私自缓存", private)) if v)
                                  + "；订阅号常见这些特征，但网关已剥掉限额头，无法实锤"))
     else:
-        r.issues.append(("info", f"{len(hdrs)} 份响应头中没有订阅限额头，未发现订阅号特征（网关可能剥掉该头，不能据此证明不是订阅号）"))
+        r.issues.append(("info", f"{samples} 份响应头中没有订阅限额头，未发现订阅号特征（网关可能剥掉该头，不能据此证明不是订阅号）"))
 
 
 PERF_PROMPT = "你是运维培训讲师。请用约 150 字向新入职的同学介绍灰度发布的三个关键步骤。"
@@ -1675,9 +1740,9 @@ def perf_latency(ctx, r):
         res = ctx.send(body, retry=False)
         ok = _ok(res)
         u = usage_of(res["body"]) if ok else {}
-        r.rounds.append({"label": f"流式 {i + 1}", "request": {**body, "stream": True}, "result": res,
-                         "note": f"首包 {res['ttfb_ms']} ms，首 token {res['first_token_ms']} ms，"
-                                 f"首字 {res['first_text_ms']} ms，output_tokens={u.get('output')}"})
+        ctx.record_round(res, f"流式 {i + 1}",
+                         f"首包 {res['ttfb_ms']} ms，首 token {res['first_token_ms']} ms，"
+                         f"首字 {res['first_text_ms']} ms，output_tokens={u.get('output')}")
         if not ok:
             if i == 0:
                 return  # 首轮即失败：交给 judge 按状态码判定
@@ -1736,27 +1801,29 @@ def perf_concurrency(ctx, r):
     for level in ctx.concurrency_levels:
         barrier = threading.Barrier(level)
 
-        def one(_, barrier=barrier):
+        def one(i, barrier=barrier, level=level):
             try:
                 barrier.wait(timeout=30)  # 所有请求就绪后同时发出
             except threading.BrokenBarrierError:
                 pass
-            return ctx.send(json.loads(json.dumps(body)), retry=False)
+            res = ctx.send(json.loads(json.dumps(body)), retry=False)
+            ctx.record_round(res, f"并发 {level} · 第 {i + 1} 路")
+            ok = _ok(res)
+            return {"status": res["status"], "ok": ok, "latency_ms": res["latency_ms"],
+                    "wrong": ok and CONC_ANCHOR not in out_text(res["body"]).lower()}
 
         t0 = time.monotonic()
         with ThreadPoolExecutor(max_workers=level) as pool:
             results = list(pool.map(one, range(level)))
         wall = time.monotonic() - t0
-        ok = [x for x in results if _ok(x)]
+        ok = [x for x in results if x["ok"]]
         n_limit = sum(x["status"] in (429, 529) for x in results)
         n_5xx = sum(bool(x["status"]) and x["status"] >= 500 and x["status"] != 529 for x in results)
-        n_err = sum(x["status"] is None or (x["status"] == 200 and not _ok(x)) for x in results)
+        n_err = sum(x["status"] is None or (x["status"] == 200 and not x["ok"]) for x in results)
         n_other = level - len(ok) - n_limit - n_5xx - n_err
-        n_wrong = sum(CONC_ANCHOR not in out_text(x["body"]).lower() for x in ok if isinstance(x["body"], dict))
+        n_wrong = sum(x["wrong"] for x in ok)
         lat = [x["latency_ms"] for x in ok]
         rate = len(ok) / level * 100
-        for i, res in enumerate(results, 1):
-            r.rounds.append({"label": f"并发 {level} · 第 {i} 路", "request": body, "result": res, "note": ""})
         r.detail_rows.append({"并发数": level, "成功": f"{len(ok)}/{level}", "成功率": f"{rate:.0f}%", "429/529": n_limit,
                               "5xx": n_5xx, "超时/连接失败/流异常": n_err, "其他 4xx": n_other, "答案错误": n_wrong,
                               "P50": _secs(_pct(lat, 50)), "P95": _secs(_pct(lat, 95)), "墙钟耗时": f"{wall:.2f}s",

@@ -161,3 +161,63 @@ for (const scenario of [
     }
   })
 }
+
+test('详情区分截断预览与仅保留摘要的重试', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const taskId = 'a'.repeat(32)
+  const task = '/api/tasks/' + taskId
+  await page.route(task, (route) =>
+    route.fulfill({
+      json: {
+        id: taskId,
+        created: 1780000000,
+        config: { protocol: 'anthropic', provider: '模拟服务商', header_names: [] },
+        models: [normal],
+        status: 'completed',
+        cases: [
+          {
+            id: 'A01',
+            key: 'basic_string',
+            title: '业务问答',
+            group: '基础对话',
+            dimension: '参数验证',
+            severity: 'P0',
+            expected: '回答中包含“索引”',
+            duration_ms: 2200,
+            model: 0,
+            seq: 0,
+            requests: 2,
+            applicable: true,
+            status: 'passed',
+          },
+        ],
+      },
+    }),
+  )
+  const common = { round: 1, latency_ms: 100, truncated: true, raw_bytes: 2000000 }
+  await page.route(task + '/cases/0/0', (route) =>
+    route.fulfill({
+      json: {
+        attempts: [
+          { ...common, retry: 0, status: 429, request: {}, raw_text: '上游响应' + 'a'.repeat(12000) },
+          { ...common, retry: 1, status: 200, summary_only: true },
+        ],
+      },
+    }),
+  )
+  await page.goto('/#task/' + taskId)
+  await page.getByRole('button', { name: /业务问答/ }).click()
+  const drawer = page.getByRole('dialog')
+  await expect(drawer.getByRole('status')).toContainText('请求记录已截断，原始响应 2,000,000 字节')
+  await drawer.getByRole('button', { name: '响应原文' }).click()
+  await expect(drawer.getByRole('button', { name: /展开已保存内容/ })).toBeVisible()
+  await drawer.getByLabel('选择请求').selectOption('1')
+  await expect(drawer.getByRole('status')).toContainText('仅保留请求摘要')
+  await expect(drawer.getByRole('button', { name: '响应原文' })).toHaveCount(0)
+  await expect(drawer).not.toContainText('上游响应')
+  await drawer.screenshot({ path: testInfo.outputPath('summary.png') })
+  await drawer.getByLabel('选择请求').selectOption('0')
+  await expect(drawer).toContainText('上游响应')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await drawer.screenshot({ path: testInfo.outputPath('preview.png') })
+})

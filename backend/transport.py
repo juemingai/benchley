@@ -6,8 +6,10 @@ from contextlib import nullcontext
 
 import httpx
 
-from .adapters.stream import decode_stream, read_json
+from . import retention
+from .adapters.stream import JSONDepthError, decode_stream, read_json
 from .protocols import PATHS, generation_body
+from .response import iter_response_bytes
 
 _KEEP_HEADERS = {"content-type", "request-id", "x-request-id", "retry-after", "cf-ray", "server", "via"}
 _AUTH_HEADERS = {"x-api-key", "authorization"}
@@ -36,6 +38,7 @@ def build_headers(config: dict, extra: dict | None = None, stream: bool = False)
             headers[name.lower()] = value
     if _AUTH_HEADERS.issubset(headers):
         headers.pop("authorization" if config["auth"] == "x-api-key" else "x-api-key")
+    headers["accept-encoding"] = "identity"
     return headers
 
 
@@ -52,6 +55,7 @@ def do_request(
     cancelled=None,
     timeout=300,
     negative=False,
+    for_scoring=False,
 ):
     if path.split("?")[0] not in {"/v1/messages", "/v1/models", "/v1/messages/count_tokens"}:
         raise ValueError("未知的评测接口")
@@ -110,21 +114,15 @@ def do_request(
                     for k, v in resp.headers.items()
                     if k in _KEEP_HEADERS or k.startswith("anthropic-ratelimit-")
                 }
-                for chunk in resp.iter_bytes():
-                    if not chunk:
-                        continue
+                for chunk in iter_response_bytes(resp, _MAX_RESPONSE_BYTES):
                     elapsed = time.monotonic() - start
                     now = int(elapsed * 1000)
-                    remaining = _MAX_RESPONSE_BYTES - len(raw)
-                    raw.extend(chunk[:remaining])
+                    raw.extend(chunk)
                     if times and now == times[-1]:
                         ends[-1] = len(raw)
                     else:
                         ends.append(len(raw))
                         times.append(now)
-                    if len(chunk) > remaining:
-                        out["error"] = f"上游响应超过 {_MAX_RESPONSE_BYTES} 字节，仅保留已接收部分"
-                        break
                     if cancelled and cancelled():
                         out["error"] = "任务已取消"
                         break
@@ -139,6 +137,7 @@ def do_request(
     out["latency_ms"] = int(elapsed * 1000)
     if out["error"] is None and timeout is not None and elapsed >= timeout:
         out["error"] = f"上游请求超时（总时限 {timeout:g} 秒），仅保留已接收部分"
+    out["raw_bytes"] = len(raw)
     out["raw_text"] = raw.decode("utf-8", "replace")
     if times:
         out["ttfb_ms"] = times[0]
@@ -146,6 +145,8 @@ def do_request(
     if stream and out["status"] == 200 and is_sse:
         try:
             decode_stream(protocol, raw, ends, times, out)
+        except JSONDepthError as exc:
+            out["error"] = out["error"] or str(exc)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError) as exc:
             out["stream_error"] = f"SSE 解析失败：{exc}"
     else:
@@ -153,6 +154,8 @@ def do_request(
             out["stream_error"] = "stream=true 但服务商未返回 text/event-stream"
         try:
             out["body"] = read_json(out["raw_text"])
+        except JSONDepthError as exc:
+            out["error"] = out["error"] or str(exc)
         except (ValueError, RecursionError):
             pass  # HTML 网关错误、非法请求等仍保留原始响应
-    return out
+    return out if for_scoring else retention.preview(out)

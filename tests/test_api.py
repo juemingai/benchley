@@ -16,9 +16,13 @@ def upstream():
         yield url
 
 
-@pytest.fixture
-def config(tmp_path, monkeypatch, upstream):
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("BENCHLEY_DATA_DIR", str(tmp_path))
+
+
+@pytest.fixture
+def config(upstream):
     return dict(
         provider="本地模拟",
         api_key=TOKEN,
@@ -39,6 +43,57 @@ def run_inline(self, config, models, specs):
     return tid
 
 
+def test_allowed_hosts(monkeypatch):
+    monkeypatch.setenv("BENCHLEY_ALLOWED_HOSTS", " benchley.example.com, , example.org,")
+    assert main.allowed_hosts() == ["benchley.example.com", "example.org"]
+    monkeypatch.setenv("BENCHLEY_ALLOWED_HOSTS", "")
+    assert main.allowed_hosts() == main.DEFAULT_ALLOWED_HOSTS
+
+
+def test_host_guard():
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
+        for host in ("127.0.0.1:8000", "localhost:5173", "[::1]:8000"):
+            assert client.get("/api/health", headers={"Host": host}).status_code == 200
+        for host in ("foreign.invalid", "localhost.invalid:8000", "[::2]:8000", "testserver"):
+            headers = {"Host": host, "Origin": f"http://{host}"}
+            assert client.get("/api/tasks", headers=headers).status_code == 400
+            assert client.post("/api/connect", headers=headers, json={}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "base_url,origin",
+    [
+        ("http://localhost:5173", "http://localhost:5173"),
+        ("http://[::1]:8000", "http://[::1]:8000"),
+        ("https://localhost", "https://LOCALHOST:443"),
+        ("http://localhost", "http://localhost"),
+    ],
+)
+def test_same_origin_post(base_url, origin):
+    with TestClient(main.app, base_url=base_url) as client:
+        # 空配置会进入参数校验，无需请求上游。
+        assert client.post("/api/connect", headers={"Origin": origin}, json={}).status_code == 422
+
+
+def test_cross_origin_post():
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
+        path = "/api/tasks/missing/stop"
+        for origin in (
+            "https://127.0.0.1:8000",
+            "http://localhost:8000",
+            "http://127.0.0.1",
+            "http://127.0.0.1:8001",
+            "http://127.0.0.1:8000/",
+            "null",
+            "",
+        ):
+            assert client.post(path, headers={"Origin": origin}, json={}).status_code == 403
+        duplicate = [("Origin", "http://127.0.0.1:8000"), ("Origin", "http://foreign.invalid")]
+        assert client.post(path, headers=duplicate, json={}).status_code == 403
+        assert client.post(path, json={}).status_code == 404
+        assert client.post(path, content="{}").status_code == 415
+
+
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
 @pytest.mark.parametrize("auth", ["bearer", "x-api-key"])
 @pytest.mark.parametrize(
@@ -54,7 +109,7 @@ def test_flow(config, host, auth, protocol, path, monkeypatch):
     config.update(protocol=protocol, auth=auth)
     monkeypatch.setattr(main.Workers, "start", run_inline)
     monkeypatch.setattr(engine, "CASES", [c for c in engine.CASES if c.key == "basic_string"])
-    with TestClient(main.app) as client:
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         assert client.get("/api/health").json() == {"status": "ok"}
         session = connect(client, config)
         payload = dict(session, models=list(MODELS))
@@ -106,7 +161,7 @@ def test_flow(config, host, auth, protocol, path, monkeypatch):
     ],
 )
 def test_invalid_config(config, invalid):
-    with TestClient(main.app) as client:
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         response = client.post("/api/connect", json=config | invalid)
         assert response.status_code == 422
         assert TOKEN not in response.text
@@ -114,7 +169,7 @@ def test_invalid_config(config, invalid):
 
 
 def test_connection_guard(config):
-    with TestClient(main.app) as client:
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         denied = client.post("/api/connect", json=dict(config, api_key="invalid-test-key"))
         assert denied.status_code == 502 and "401" in denied.text
         assert "invalid-test-key" not in denied.text
@@ -128,7 +183,7 @@ def test_connection_guard(config):
 
 
 def test_details_and_sse_after_restart(config):
-    with TestClient(main.app) as client:
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         store = main.app.state.store
         tid = store.create(main.Provider(**config).public(), [MODELS[0]], main.catalog("anthropic")[:3])
         task = f"/api/tasks/{tid}"
@@ -150,7 +205,7 @@ def test_details_and_sse_after_restart(config):
         assert client.get(task + "/cases/0/0").json() == result
         assert client.get(task + "/cases/0/1").status_code == 404
 
-    with TestClient(main.app) as restarted:
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as restarted:
         saved = restarted.get(task).json()
         assert saved["status"] == "interrupted"
         assert [c["status"] for c in saved["cases"]] == ["passed", "interrupted", "interrupted"]
@@ -167,7 +222,7 @@ def test_details_and_sse_after_restart(config):
 
 
 def test_sse_stops_on_missing_or_fully_synced_task(config):
-    with TestClient(main.app) as client:
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         assert client.get("/api/tasks/missing/events").status_code == 404
         store = main.app.state.store
         tid = store.create(main.Provider(**config).public(), [MODELS[0]], main.catalog("anthropic")[:1])
@@ -222,7 +277,7 @@ def test_scrub_header_values_without_changing_results():
 
 
 def test_stop_preserves_completed_cases(config):
-    with TestClient(main.app) as client:
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         workers = main.app.state.workers
         tid = workers.store.create(
             main.Provider(**config).public(), [MODELS[0]], main.catalog("anthropic")[:2]
@@ -253,7 +308,7 @@ def test_redacted_attempts_and_worker_failure(config, tmp_path, monkeypatch):
         raise RuntimeError(echo)
 
     monkeypatch.setattr(main, "evaluate", interrupted)
-    with TestClient(main.app) as client:
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         provider = main.Provider(**config)
         tid = main.app.state.store.create(provider.public(), [MODELS[0]], specs)
         main.run_task(tmp_path, tid, provider.model_dump(), [MODELS[0]])

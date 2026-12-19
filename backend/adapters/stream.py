@@ -5,11 +5,34 @@ import re
 from bisect import bisect_left
 from copy import deepcopy
 
+MAX_JSON_DEPTH = 128
+MAX_TOOL_ARGUMENT_CHARS = 1024 * 1024
+
+
+class JSONDepthError(ValueError):
+    def __init__(self):
+        super().__init__(f"上游 JSON 嵌套超过 {MAX_JSON_DEPTH} 层")
+
 
 def read_json(payload):
     # Python 默认接受 NaN、无穷大和孤立代理字符。这些值无法作为标准 JSON
     # 存档或发送到浏览器，须在单次请求内报错，避免破坏整份报告。
-    obj = json.loads(payload)
+    try:
+        obj = json.loads(payload)
+    except RecursionError:
+        raise JSONDepthError() from None
+    # 每层只保留一个迭代器，宽数组不会一次性把全部元素压栈。
+    stack = [iter((obj,))]
+    while stack:
+        try:
+            value = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
+        if isinstance(value, (dict, list)):
+            if len(stack) > MAX_JSON_DEPTH:
+                raise JSONDepthError()
+            stack.append(iter(value.values() if isinstance(value, dict) else value))
     json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
     return obj
 
@@ -184,6 +207,15 @@ def _chat(events):
     return _message(events[0], blocks, usage, stop)
 
 
+def _count_arguments(total, part):
+    if not isinstance(part, str):
+        raise ValueError("工具参数不是字符串")
+    total += len(part)
+    if total > MAX_TOOL_ARGUMENT_CHARS:
+        raise ValueError(f"工具参数合计超过 {MAX_TOOL_ARGUMENT_CHARS} 个字符")
+    return total
+
+
 def _responses(events):
     if events[-1].get("type") != "response.completed":
         raise ValueError("流被截断，缺少 response.completed")
@@ -191,31 +223,40 @@ def _responses(events):
     if final.get("status", "completed") != "completed" or final.get("error"):
         raise ValueError("response.completed 中的响应未成功")
     blocks, text, tools = [], [], {}
+    argument_chars = 0
     for event in events[:-1]:
         typ = event.get("type")
         if typ == "response.completed":
             raise ValueError("重复的 response.completed")
         if typ == "response.output_text.delta":
             text.append(event["delta"])
-        elif typ == "response.output_item.added" and event["item"]["type"] == "function_call":
-            tools[event["output_index"]] = dict(event["item"])
+        elif typ in ("response.output_item.added", "response.output_item.done") and (
+            event["item"]["type"] == "function_call"
+        ):
+            idx, item = event["output_index"], event["item"]
+            if idx in tools:
+                # done 中的完整参数覆盖增量，避免同一调用计入两次。
+                argument_chars -= sum(map(len, tools[idx][1]))
+            initial = item.get("arguments", "")
+            argument_chars = _count_arguments(argument_chars, initial)
+            tools[idx] = (item, [initial])
         elif typ == "response.function_call_arguments.delta":
-            tool = tools[event["output_index"]]
-            tool["arguments"] = tool.get("arguments", "") + event["delta"]
-        elif typ == "response.output_item.done" and event["item"]["type"] == "function_call":
-            tools[event["output_index"]] = event["item"]
+            argument_chars = _count_arguments(argument_chars, event["delta"])
+            tools[event["output_index"]][1].append(event["delta"])
     # 标准响应带完整 output，部分兼容网关只返回增量和结束状态。
+    argument_chars = 0
     for item in final.get("output") or []:
         if item["type"] == "message":
             for part in item["content"]:
                 if part["type"] == "output_text":
                     blocks.append({"type": "text", "text": part["text"]})
         elif item["type"] == "function_call":
+            argument_chars = _count_arguments(argument_chars, item["arguments"])
             blocks.append(_tool(item["call_id"], item["name"], item["arguments"]))
     if text and not any(b["type"] == "text" for b in blocks):
         blocks.append({"type": "text", "text": "".join(text)})
     if not any(b["type"] == "tool_use" for b in blocks):
-        for call in tools.values():
-            blocks.append(_tool(call["call_id"], call["name"], call["arguments"]))
+        for call, parts in tools.values():
+            blocks.append(_tool(call["call_id"], call["name"], "".join(parts)))
     reason = "tool_use" if any(b["type"] == "tool_use" for b in blocks) else "end_turn"
     return _message(final, blocks, final.get("usage") or {}, reason)

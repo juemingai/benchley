@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-from .cases import NEGATIVE, POSITIVE, PROBE, Case, SkipCase, _strip_provider_prefix, model_rule
+from .cases import NEGATIVE, POSITIVE, PROBE, Case, SkipCase, _strip_provider_prefix, model_rule, usage_of
 
 # 官方错误响应中 HTTP 状态码与 error.type 的对应关系
 ERROR_TYPES = {
@@ -48,7 +48,7 @@ class RunResult:
     headers: dict = field(default_factory=dict)
     transport_error: str | None = None
     retries: int = 0
-    rounds: list = field(default_factory=list)  # 多轮用例的逐轮记录
+    round_count: int = 0
     metrics: dict = field(default_factory=dict)
     detail_rows: list = field(default_factory=list)  # 专项明细表（如并发阶梯各档结果），报告中渲染为表格
     verdict: str = ""
@@ -139,19 +139,18 @@ def common_checks(ctx, r: RunResult) -> list:
             ("warn", f"模型拒答（stop_reason=refusal，category={cat!r}），需人工确认提示词是否触发安全分类器")
         )
     usage = b.get("usage")
-    if not isinstance(usage, dict) or not all(k in usage for k in ("input_tokens", "output_tokens")):
+    counts = usage_of(b)
+    if counts["input"] is None or counts["output"] is None:
         issues.append(("warn", "usage 缺失或缺少 input_tokens/output_tokens"))
     else:
-        if ctx.protocol == "anthropic" and not all(
-            k in usage for k in ("cache_creation_input_tokens", "cache_read_input_tokens")
-        ):
+        if ctx.protocol == "anthropic" and (counts["write"] is None or counts["read"] is None):
             issues.append(("warn", "usage 缺少 cache_creation_input_tokens/cache_read_input_tokens"))
         foreign = [k for k in ("prompt_tokens", "completion_tokens", "total_tokens") if k in usage]
         if foreign and ctx.protocol == "anthropic":
             issues.append(
                 ("info", f"usage 混入了 OpenAI 风格字段 {foreign}（不影响官方 SDK，但说明平台做过协议转换）")
             )
-        cached = (usage.get("cache_creation_input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
+        cached = (counts["write"] or 0) + (counts["read"] or 0)
         sent = r.request.get("body") if isinstance(r.request.get("body"), dict) else None
         if ctx.protocol == "anthropic" and sent is not None and cached and not _has_cache_control(sent):
             issues.append(
@@ -175,7 +174,7 @@ def stream_checks(r: RunResult) -> list:
     last = next((e for e in reversed(r.events) if e.get("type") == "message_delta"), {})
     if not (last.get("delta") or {}).get("stop_reason"):
         issues.append(("warn", "message_delta 中没有 stop_reason"))
-    if (last.get("usage") or {}).get("output_tokens") is None:
+    if usage_of(last)["output"] is None:
         issues.append(("warn", "message_delta.usage 缺少 output_tokens"))
     timing = [
         f"{name} {value} ms"

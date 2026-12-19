@@ -46,15 +46,17 @@ function useTask(id: string) {
   return { task: data, error, reload: () => setRetry(retry + 1) }
 }
 
-function JsonView({ value }: { value: unknown }) {
+function JsonView({ value, truncated }: { value: unknown; truncated?: boolean }) {
   const [expanded, setExpanded] = useState(false)
-  const source = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  const source = typeof value === 'string' ? value : JSON.stringify(value ?? null, null, 2)
   const large = source.length > 12000
   return (
     <>
       {large && (
         <Button className="mt-3" variant="outline" size="sm" onClick={() => setExpanded(!expanded)}>
-          {expanded ? '收起原文' : '展开完整内容（' + num(source.length) + ' 字符）'}
+          {expanded
+            ? '收起原文'
+            : (truncated ? '展开已保存内容' : '展开完整内容') + '（' + num(source.length) + ' 字符）'}
         </Button>
       )}
       <pre tabIndex={0}>{large && !expanded ? source.slice(0, 12000) + '…' : source}</pre>
@@ -107,7 +109,9 @@ function Detail({ id, row, close }: { id: string; row: Row; close: () => void })
             <p>预期　{row.expected || '—'}</p>
             <p>
               判定　
-              {row.status === 'passed' && row.verdict === 'WARN' ? '通过，存在偏差' : labels[row.status]}{' '}
+              {row.status === 'passed' && row.verdict === 'WARN'
+                ? '通过，存在偏差'
+                : labels[row.status]}{' '}
               {row.note !== row.expected && row.note}
             </p>
             {result?.issues?.map(({ message }, i) => message !== row.note && <p key={i}>{message}</p>)}
@@ -118,6 +122,11 @@ function Detail({ id, row, close }: { id: string; row: Row; close: () => void })
             <p role="status">读取脱敏记录…</p>
           ) : (
             <>
+              {result.truncated && (
+                <p className="caption" role="status">
+                  用例详情已截断，部分记录超过保存上限。
+                </p>
+              )}
               {Object.keys(result.metrics ?? {}).length > 0 && (
                 <details>
                   <summary>专项指标</summary>
@@ -144,11 +153,24 @@ function Detail({ id, row, close }: { id: string; row: Row; close: () => void })
                   >
                     {result.attempts.map((entry, i) => (
                       <option key={i} value={i}>
-                        第 {entry.round} 次 {entry.retry ? '· 重试 ' + entry.retry : ''}　{entry.label}　
-                        {entry.status ? 'HTTP ' + entry.status : '连接异常'}　{ms(entry.latency_ms)}
+                        第 {entry.round} 次{entry.retry ? ' · 重试 ' + entry.retry : ''}
+                        {entry.truncated && ' · 已截断'}
+                        {entry.status ? ' · HTTP ' + entry.status : ' · 连接异常'}
+                        {entry.label && ' · ' + entry.label}
+                        {!entry.truncated && ' · ' + ms(entry.latency_ms)}
                       </option>
                     ))}
                   </select>
+                  {a.truncated && (
+                    <p className="explain" role="status">
+                      <strong>请求记录已截断</strong>
+                      {a.raw_bytes != null && <>，原始响应 {num(a.raw_bytes)} 字节</>}。
+                      {a.summary_only
+                        ? '本用例已达到保存上限，仅保留请求摘要。'
+                        : '仅展示已保存的内容。'}
+                      截断不影响判分。
+                    </p>
+                  )}
                   {(a.error || a.stream_error) && (
                     <ErrorNotice error={a.error || a.stream_error || ''} />
                   )}
@@ -165,19 +187,29 @@ function Detail({ id, row, close }: { id: string; row: Row; close: () => void })
                       </div>
                     ))}
                   </dl>
-                  <div className="tabs">
-                    {['请求', '响应原文', '解析结果', '响应头'].map((name, i) => (
-                      <button key={name} aria-pressed={tab === i} onClick={() => setTab(i)}>
-                        {name}
-                      </button>
-                    ))}
-                  </div>
-                  <JsonView
-                    key={round + '-' + tab}
-                    value={
-                      [a.request, a.raw_text || '未收到响应内容', a.body ?? '无解析结果', a.headers][tab]
-                    }
-                  />
+                  {!a.summary_only && (
+                    <>
+                      <div className="tabs">
+                        {['请求', '响应原文', '解析结果', '响应头'].map((name, i) => (
+                          <button key={name} aria-pressed={tab === i} onClick={() => setTab(i)}>
+                            {name}
+                          </button>
+                        ))}
+                      </div>
+                      <JsonView
+                        key={round + '-' + tab}
+                        truncated={a.truncated}
+                        value={
+                          [
+                            a.request,
+                            a.raw_text || '未收到响应内容',
+                            a.body ?? (a.truncated ? '未保留解析结果' : '无解析结果'),
+                            a.headers,
+                          ][tab]
+                        }
+                      />
+                    </>
+                  )}
                 </>
               )}
             </>

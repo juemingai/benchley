@@ -11,6 +11,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
+from .retention import fit_detail
+
+MAX_DETAIL_BYTES = 64 * 1024 * 1024
+
+
+class DetailTooLarge(ValueError):
+    pass
+
 
 def scrubber(config):
     # 请求头按名称脱敏。对上游回显的长凭据，也覆盖普通文本、URL 和 JSON 转义形式。
@@ -111,13 +119,17 @@ class Store:
     def update_case(self, tid, index, seq, result=None):
         status, summary = "running", None
         if result is not None:
+            result = fit_detail(result)
             status = result["status"]
             path = self.file(tid, index, seq)
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
-            with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as f:
-                json.dump(result, f, ensure_ascii=False)
-            os.replace(tmp, path)
+            try:
+                with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=3) as f:
+                    json.dump(result, f, ensure_ascii=False, allow_nan=False)
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
             attempts = result.get("attempts", [])
             latencies = [
                 [a.get(k) for k in ("ttfb_ms", "first_text_ms", "latency_ms")]
@@ -142,8 +154,17 @@ class Store:
                         "verdict",
                     )
                 }
-                | {"requests": len(attempts), "latencies": latencies}
+                | {"requests": len(attempts), "latencies": latencies},
+                allow_nan=False,
             )
+        self._update_index(tid, index, seq, status, summary)
+
+    def record_error(self, tid, index, seq, note, requests):
+        # 即使详情目录不可写，仍能通过 SQLite 发布这条用例的终态。
+        summary = json.dumps({"storage_error": True, "note": note, "requests": requests}, allow_nan=False)
+        self._update_index(tid, index, seq, "error", summary)
+
+    def _update_index(self, tid, index, seq, status, summary):
         with self.db() as db:
             row = db.execute(
                 """UPDATE tasks SET version=version+1
@@ -227,5 +248,15 @@ class Store:
             ).fetchone()
         if not row or not row[0]:
             return None
-        with gzip.open(self.file(tid, index, seq), "rt", encoding="utf-8") as f:
+        summary = json.loads(row[0])
+        if summary.get("storage_error"):
+            return {**summary, "status": "error", "attempts": []}
+        # 兼容旧记录。gzip 尾部的大小会回绕，且可能有多个成员，按实际解压量检查。
+        with gzip.open(self.file(tid, index, seq), "rb") as f:
+            total = 0
+            while chunk := f.read(64 * 1024):
+                total += len(chunk)
+                if total > MAX_DETAIL_BYTES:
+                    raise DetailTooLarge(f"用例详情解压后超过 {MAX_DETAIL_BYTES} 字节，无法加载")
+            f.seek(0)
             return json.load(f)
