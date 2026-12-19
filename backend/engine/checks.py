@@ -48,7 +48,7 @@ class RunResult:
     headers: dict = field(default_factory=dict)
     transport_error: str | None = None
     retries: int = 0
-    rounds: list = field(default_factory=list)  # 多轮用例的逐轮记录
+    round_count: int = 0
     metrics: dict = field(default_factory=dict)
     detail_rows: list = field(default_factory=list)  # 专项明细表（如并发阶梯各档结果），报告中渲染为表格
     verdict: str = ""

@@ -9,8 +9,19 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
-from .. import protocols, transport
-from .cases import CASES, DEFAULT_MAX_TOKENS, NEGATIVE, PROBE, Case, SkipCase, detect_family, dimension
+from .. import protocols, retention, transport
+from ..store import scrubber
+from .cases import (
+    CASES,
+    DEFAULT_MAX_TOKENS,
+    NEGATIVE,
+    PROBE,
+    Case,
+    Dependency,
+    SkipCase,
+    detect_family,
+    dimension,
+)
 from .checks import FAIL, PASS, SKIP, WARN, RunResult, judge, resolve_kind
 
 
@@ -56,7 +67,11 @@ class _Context:
         self.results = results
         self.client = client
         self.cancelled = cancelled
-        self.attempts = []
+        self.attempts = {}
+        self.dependency = Dependency()
+        self.clean = scrubber(config)
+        self.remaining = retention.MAX_CASE_BYTES
+        self.usage = _usage([])
         self._round = 0
         self._lock = threading.Lock()
 
@@ -94,13 +109,40 @@ class _Context:
                 negative=self.result.kind == NEGATIVE,
                 client=self.client,
                 cancelled=self.cancelled,
+                for_scoring=True,
             )
             res.update(round=number, retry=index)
+            # 本轮完整数据仅供判分。重试、并发和多轮请求共用同一个保存预算。
+            saved = retention.preview(res, self.clean) if self.remaining else None
+            size = retention.json_size(saved) if saved else 0
             with self._lock:
-                self.attempts.append(res)
+                _usage([res], self.usage)
+                if saved is None or size > self.remaining:
+                    saved = retention.summary(res)
+                    self.remaining = 0
+                else:
+                    self.remaining -= size
+                self.attempts[number, index] = saved
             if not retry or res["status"] not in (429, 529) or index == 3:
                 return res
+            del res, saved
             self.wait(2 ** (index + 1) + random.random())
+
+    def record_round(self, response, label, note=""):
+        """多轮用例只需上一轮用于追问或首轮失败判定，历史轮次与重试共用脱敏前的预览。"""
+        with self._lock:
+            saved = self.attempts[response["round"], response["retry"]]
+            if not saved.get("summary_only"):
+                saved.update(label=label, note=_preview(note))
+            self.dependency.observe(response)
+            r = self.result
+            r.round_count += 1
+            r.status_code = response["status"]
+            r.body = response["body"]
+            if r.round_count == 1 and r.status_code != 200:
+                r.transport_error = response["error"]
+                r.raw_text = response["raw_text"][:160]
+                r.retries = response["retry"]
 
 
 def _single(ctx, r):
@@ -110,6 +152,7 @@ def _single(ctx, r):
     if body is not None and c.method == "POST" and not c.no_defaults:
         body.setdefault("max_tokens", DEFAULT_MAX_TOKENS)
     res = ctx.send(body, c.method, path, headers=c.headers, raw_body=c.raw_body)
+    ctx.dependency.observe(res)
     r.request = res["request"]
     r.status_code = res["status"]
     r.retries = res["retry"]
@@ -126,25 +169,16 @@ def _single(ctx, r):
 
 def _custom(ctx, r):
     r.case.custom(ctx, r)
-    for rd in r.rounds:
-        rd["result"].update(label=rd["label"], note=rd.get("note", ""))
-    if r.rounds:
-        last = r.rounds[-1]["result"]
-        r.status_code = last["status"]
-        r.body = last["body"]
-        if len(r.rounds) == 1 and r.status_code != 200 and not r.issues:
-            r.transport_error = last["error"]
-            r.raw_text = last["raw_text"]
-            r.retries = last["retry"]
-            judge(ctx, r)
-            return
+    if r.round_count == 1 and r.status_code != 200 and not r.issues:
+        judge(ctx, r)
+        return
     levels = {lvl for lvl, _ in r.issues}
     r.verdict = FAIL if "fail" in levels else WARN if "warn" in levels else PASS
 
 
-def _usage(attempts):
+def _usage(attempts, counts=None):
     # 零是上游明确报告的数值。未提供用量的请求不能据此显示为免费。
-    counts = dict.fromkeys(
+    counts = counts or dict.fromkeys(
         ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
     )
     for a in attempts:
@@ -162,7 +196,7 @@ def _preview(text: str) -> str:
     return text if len(text) <= 300 else text[:299] + "…"
 
 
-def _record(r, attempts):
+def _record(r, attempts, usage):
     # 对外状态沿用技能的四类结论，另外区分协议不适用。保留原细分判定。
     unrecognized = bool(r.case.rule and r.kind == PROBE)
     if r.verdict == "NA":
@@ -182,11 +216,11 @@ def _record(r, attempts):
         note = "未识别型号，仅记录探测结果，不计入通过率。" + note
     elif r.case.reference and status == "skipped":
         note = "仅供参考，不计入通过率。" + note
-    return {
+    record = {
         "status": status,
         "note": _preview(note),
         "duration_ms": r.latency_ms,
-        **_usage(attempts),
+        **usage,
         "attempts": attempts,
         "metrics": r.metrics,
         "detail_rows": r.detail_rows,
@@ -197,6 +231,12 @@ def _record(r, attempts):
         "severity": r.case.severity,
         "reference": r.case.reference,
     }
+    # 某些诊断会引用上游字段。不要让超长字段绕过尝试记录的预算，或在脱敏时被整份复制。
+    for key in ("metrics", "detail_rows", "issues"):
+        if retention.exceeds_budget(record[key]):
+            record[key] = {} if key == "metrics" else []
+            record["truncated"] = True
+    return record
 
 
 def _execute(ctx):
@@ -222,7 +262,7 @@ def _execute(ctx):
         r.transport_error = f"用例执行异常 {type(exc).__name__}：{exc}"
         r.issues.append(("fail", r.transport_error))
     r.latency_ms = round((time.monotonic() - start) * 1000)
-    attempts = sorted(ctx.attempts, key=lambda a: (a["round"], a["retry"]))
+    attempts = [ctx.attempts[k] for k in sorted(ctx.attempts)]
     if r.case.custom:
         # 多轮专项会自行统计业务指标，任何一轮断流都不能据此误判为成功。
         for a in attempts:
@@ -235,7 +275,8 @@ def _execute(ctx):
                 r.stream_error = a["stream_error"] or r.stream_error
                 r.transport_error = a["error"] or r.transport_error
                 r.issues.append(("fail", f"第 {a['round']} 次请求未完成，{problem}"))
-    return _record(r, attempts)
+    ctx.dependency.complete(r)
+    return _record(r, attempts, ctx.usage)
 
 
 def evaluate(
@@ -247,7 +288,7 @@ def evaluate(
 ) -> None:
     """同步评测一个模型。回调串行执行，调用方负责脱敏并逐条持久化。"""
     suite = _suite()
-    results: dict[str, RunResult] = {}
+    results: dict[str, Dependency] = {}
     lock = threading.Lock()
     with transport.make_client() as client:
 
@@ -261,17 +302,11 @@ def evaluate(
             result = RunResult(case=case)
             ctx = _Context(config, model, result, results, client, cancelled)
             record = _execute(ctx)
+            dependency = ctx.dependency
+            del ctx, result  # 释放判分用的完整响应，再等待串行落盘。
             with lock:
                 on_finish(case.key, record)
-                # 依赖链只需最终对象与响应头。及时释放原始 SSE、长文档和请求附件。
-                result.request = {}
-                result.raw_text = ""
-                result.events = []
-                result.rounds = [
-                    {"result": {"body": rd["result"]["body"], "headers": rd["result"]["headers"]}}
-                    for rd in result.rounds
-                ]
-                results[case.key] = result
+                results[case.key] = dependency
 
         with ThreadPoolExecutor(max_workers=4, thread_name_prefix="benchley-case") as pool:
             list(pool.map(run, (c for c in suite if not c.after and not c.exclusive)))

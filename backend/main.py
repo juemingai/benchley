@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from .engine import catalog, evaluate
 from .provider import Provider, list_models
-from .store import Store, scrubber
+from .store import DetailTooLarge, Store, scrubber
 
 
 def run_task(root, tid, config, models):
@@ -224,7 +224,10 @@ def stop(tid: str):
 
 @app.get("/api/tasks/{tid}/cases/{index}/{seq}")
 def detail(tid: str, index: int, seq: int):
-    result = app.state.store.detail(tid, index, seq)
+    try:
+        result = app.state.store.detail(tid, index, seq)
+    except DetailTooLarge as exc:
+        raise HTTPException(413, str(exc)) from None
     if result is None:
         raise HTTPException(404, "该用例尚无可用详情")
     return result

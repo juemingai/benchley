@@ -6,6 +6,7 @@ from contextlib import nullcontext
 
 import httpx
 
+from . import retention
 from .adapters.stream import decode_stream, read_json
 from .protocols import PATHS, generation_body
 
@@ -52,6 +53,7 @@ def do_request(
     cancelled=None,
     timeout=300,
     negative=False,
+    for_scoring=False,
 ):
     if path.split("?")[0] not in {"/v1/messages", "/v1/models", "/v1/messages/count_tokens"}:
         raise ValueError("未知的评测接口")
@@ -139,6 +141,7 @@ def do_request(
     out["latency_ms"] = int(elapsed * 1000)
     if out["error"] is None and timeout is not None and elapsed >= timeout:
         out["error"] = f"上游请求超时（总时限 {timeout:g} 秒），仅保留已接收部分"
+    out["raw_bytes"] = len(raw)
     out["raw_text"] = raw.decode("utf-8", "replace")
     if times:
         out["ttfb_ms"] = times[0]
@@ -155,4 +158,4 @@ def do_request(
             out["body"] = read_json(out["raw_text"])
         except (ValueError, RecursionError):
             pass  # HTML 网关错误、非法请求等仍保留原始响应
-    return out
+    return out if for_scoring else retention.preview(out)

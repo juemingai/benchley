@@ -56,14 +56,18 @@ export type Attempt = {
   ttfb_ms: number | null
   first_text_ms: number | null
   first_token_ms: number | null
-  request: { method: string; url: string; body: unknown; headers: Record<string, string> }
-  body: unknown
-  headers: Record<string, string>
-  raw_text: string
+  truncated?: boolean
+  summary_only?: boolean
+  raw_bytes?: number
+  request?: { method: string; url: string; body: unknown; headers: Record<string, string> }
+  body?: unknown
+  headers?: Record<string, string>
+  raw_text?: string
   stream_error?: string
   error?: string
 }
 export type Result = {
+  truncated?: boolean
   attempts: Attempt[]
   metrics: Record<string, unknown>
   detail_rows: unknown[]
