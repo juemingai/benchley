@@ -19,13 +19,20 @@ Benchley（同卷）是一款可以在本机或服务器部署的模型 API 评�
 
 ## 快速启动
 
-在仓库根目录执行以下命令，打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。
+首次安装时，在仓库根目录准备数据目录并启动服务。已有旧版命名卷的用户请先[迁移数据](#从旧版命名卷迁移)，再启动新版。
+
+| 首次安装环境 | 创建默认数据目录 |
+| --- | --- |
+| macOS + OrbStack | `mkdir -m 700 ./data` |
+| Linux 常规 Docker 环境 | `sudo install -d -m 0700 -o 10001 -g 10001 ./data` |
+
+准备好目录后启动服务。
 
 ```sh
 docker compose up -d --build --wait
 ```
 
-用 `docker compose down` 停止服务。再次启动会保留历史数据。请勿使用 `down -v`，它会删除数据卷。
+打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。用 `docker compose down` 停止服务，删除或重建容器会保留宿主机上的数据目录。
 
 ## 第一次评测
 
@@ -56,10 +63,29 @@ docker compose up -d --build --wait
 | 环境变量 | 默认值及用途 |
 | --- | --- |
 | `BENCHLEY_BIND`、`BENCHLEY_PORT` | Compose 在宿主机绑定的地址和端口，默认 `127.0.0.1` 和 `8000` |
-| `BENCHLEY_DATA_DIR` | 本机默认 `./data`，Compose 容器使用卷 `benchley-data` 挂载到 `/data` |
+| `BENCHLEY_DATA_PATH` | Compose 使用的宿主机目录，默认是 `compose.yaml` 所在目录下的 `./data`，整体挂载到容器的 `/data` |
+| `BENCHLEY_DATA_DIR` | 直接运行 Python 服务时默认 `./data`，Compose 容器内固定为 `/data` |
 | `BENCHLEY_ALLOWED_HOSTS` | 默认拒绝内网和本机上游。如需连接可信内网网关，填写逗号分隔的 `主机名:端口`，例如 `gateway.internal:8080`。容器内的回环地址指向容器自身 |
 
-任务索引和统计写入 SQLite，详情逐条压缩为 JSON。备份前停止服务并复制整个数据目录。重启后已完成的记录仍可查询，正在执行的任务会标记为中断。API Key 和自定义请求头值仅用于本次连接和评测，报告对凭据脱敏。请求和响应仍可能包含业务数据，请限制数据目录和备份的访问权限。
+### 数据目录和备份
+
+如需自定义目录，在仓库根目录的 `.env` 文件中设置 `BENCHLEY_DATA_PATH=/opt/benchley/data`。启动前为此路径准备专用目录，并确保容器用户（UID 和 GID 均为 10001）可读写目录及其内容。默认的 `data/` 已被 Git 忽略，自定义目录建议放在仓库外。
+
+任务索引和统计写入 `benchley.db`，详细报告存入 `<任务 ID>/*.json.gz`。备份或更换目录时，等评测结束后停止服务，复制整个目录，包括可能存在的 SQLite WAL 文件。修改挂载路径不会自动搬迁数据。切换到空目录会创建新的数据库。请勿让多个服务实例同时使用同一目录。
+
+重启后已完成的记录仍可查询，正在执行的任务会标记为中断。API Key 和自定义请求头值仅用于本次连接和评测，报告对凭据脱敏。请求和响应仍可能包含业务数据，请限制数据目录和备份的访问权限。
+
+### 从旧版命名卷迁移
+
+旧版使用 `benchley-data` 命名卷。如果旧容器仍在，等任务结束后，先停止旧容器，再从容器复制完整目录。以下示例使用默认路径，目标目录必须尚不存在。任何一步出错时，请保留旧容器和数据卷，确认原因后再继续。
+
+```sh
+docker compose stop benchley &&
+  mkdir -m 700 ./data &&
+  docker compose cp benchley:/data/. ./data/
+```
+
+检查 `./data/benchley.db` 和任务目录。Linux 下如需修正权限，只对本次复制出的专用目录执行 `sudo chown -R 10001:10001 ./data`。运行 `docker compose up -d --build --wait`，打开历史任务核对报告。迁移完成前请勿删除原卷。原卷只保留迁移时的数据，后续写入只会更新宿主机目录。
 
 ## 本地开发
 

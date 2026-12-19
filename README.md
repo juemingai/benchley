@@ -19,6 +19,13 @@ Benchley is a self-hosted web app for testing Claude APIs. Run the same streamin
 
 ## Quick start
 
+If upgrading from a named volume, [migrate the data](./README.zh-CN.md#从旧版命名卷迁移) before recreating the old container. For a fresh install, create a dedicated directory writable by the container user (UID/GID 10001).
+
+- On macOS with OrbStack, run `mkdir -m 700 ./data`.
+- On a standard Linux Docker host, run `sudo install -d -m 0700 -o 10001 -g 10001 ./data`.
+
+Start the service from the project root.
+
 ```sh
 docker compose up -d --build --wait
 ```
@@ -35,7 +42,9 @@ The suite adapts the scripts and cases from `testing-anthropic-messages-compat`.
 
 The default address is `127.0.0.1:8000`. The app has shared history and no built-in accounts. Use one worker behind an authenticated HTTPS reverse proxy with buffering disabled for progress events. Private upstreams must be explicitly allowed in `BENCHLEY_ALLOWED_HOSTS` as comma-separated `host:port` entries.
 
-SQLite and compressed traces live in the `benchley-data` volume. Stop with `docker compose down` to keep data. On restart, completed results remain available and unfinished tasks are marked interrupted. Protect the data volume even though credentials are redacted.
+Compose bind-mounts `./data` from the host into `/data` in the container. To choose another host directory, set `BENCHLEY_DATA_PATH=/opt/benchley/data` in the project's `.env` and grant the container user read/write access there. Changing this path does not move existing data.
+
+Stop the service before copying the entire directory, including `benchley.db`, any SQLite sidecar files, and compressed reports under each task ID. Container removal and recreation leave these files on the host. On restart, unfinished tasks are marked interrupted. Keep access to this directory and its backups private.
 
 See the [Chinese guide](./README.zh-CN.md) for local Python and Node.js setup, configuration, and tests. Model icons are provided by [LobeHub Icons](./frontend/public/THIRD_PARTY_NOTICES.txt).
 
