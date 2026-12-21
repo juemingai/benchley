@@ -26,13 +26,13 @@ Benchley（同卷）是一款可以在本机或服务器部署的模型 API 评�
 | macOS + OrbStack | `mkdir -m 700 ./data` |
 | Linux 常规 Docker 环境 | `sudo install -d -m 0700 -o 10001 -g 10001 ./data` |
 
-准备好目录后启动服务。
+准备好目录后，用项目脚本启动服务。
 
 ```sh
-docker compose up -d --build --wait
+./scripts/dev.sh start
 ```
 
-打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。用 `docker compose down` 停止服务，删除或重建容器会保留宿主机上的数据目录。
+打开 [http://127.0.0.1:8000](http://127.0.0.1:8000)。需要停止服务时运行 `./scripts/dev.sh stop`，容器和宿主机上的数据目录都会保留。脚本底层使用 `compose.yaml`，也可以继续直接运行 `docker compose` 命令。
 
 ## 第一次评测
 
