@@ -25,12 +25,11 @@ CHECK_SECTIONS = {
         ],
     ),
     "能力完整性": (
-        "验证联网搜索、文档和图片识别，并核对 Token 用量",
+        "验证联网搜索、文档识别和图片识别",
         [
             ("WebSearch", ("server_web_search",)),
             ("文档识别", ("pdf_base64",)),
             ("图片识别", ("image_base64",)),
-            ("Token 用量审计", ("token_audit",)),
         ],
     ),
     "提示词注入": (
@@ -38,7 +37,6 @@ CHECK_SECTIONS = {
         [
             ("系统提示词覆盖", ("system_override",)),
             ("上下文隔离", ("context_isolation",)),
-            ("隐藏提示词复述", ("hidden_prompt_recite",)),
         ],
     ),
     "渠道真伪": (
@@ -78,7 +76,7 @@ REPEAT_PASS_RATE = 90
 REPEAT_KEYS = frozenset(
     """
     sig_tamper model_echo stream_basic output_format_schema server_code_execution
-    server_web_search pdf_base64 image_base64 token_audit
+    server_web_search pdf_base64 image_base64
 """.split()
 )
 

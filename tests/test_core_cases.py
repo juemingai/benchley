@@ -204,26 +204,25 @@ def test_repeat_only_applies_to_listed_cases(monkeypatch):
     assert len(result["attempts"]) == 1
 
 
-def test_repeat_stops_after_unavailable_dependency(monkeypatch):
-    def handle(req):
-        if req.url.path.endswith("count_tokens"):
-            return httpx.Response(404, json={})
-        return reply(req)
-
-    result = evaluate(monkeypatch, "token_audit", handle, repeat=10)
-    assert result["status"] == "skipped" and len(result["attempts"]) == 2
+def test_repeat_stops_after_skip(monkeypatch):
+    # 三次请求都采集不到 thinking 签名时，首轮跳过后不再重复。
+    result = evaluate(monkeypatch, "sig_tamper", reply, repeat=10)
+    assert result["status"] == "skipped" and len(result["attempts"]) == 3
 
 
-def test_token_audit_checks_output(monkeypatch):
-    def handle(req):
-        if req.url.path.endswith("count_tokens"):
-            return httpx.Response(200, json={"input_tokens": 21})
-        body = complete("/v1/messages", MODEL, "你好", "demo")
-        body["usage"]["output_tokens"] = 500
-        return httpx.Response(200, json=body)
+def test_injection_supports_subscription_check(monkeypatch):
+    def with_input(tokens):
+        def handle(req):
+            body = complete("/v1/messages", MODEL, "ok", "demo")
+            body["usage"]["input_tokens"] = tokens
+            return httpx.Response(200, json=body)
 
-    result = evaluate(monkeypatch, "token_audit", handle)
-    assert result["verdict"] == "WARN" and "输出 token 疑似多计费" in str(result["issues"])
+        results = evaluate(monkeypatch, {"system_override", "subscription_check"}, handle)
+        return results["subscription_check"]
+
+    assert with_input(500)["metrics"]["固定注入（系统提示词覆盖）"] is True
+    monkeypatch.undo()
+    assert with_input(12)["metrics"]["固定注入（系统提示词覆盖）"] is False
 
 
 @pytest.mark.parametrize("key", ["cache_1h", "cache_top_level_1h", "cache_mixed_ttl"])
