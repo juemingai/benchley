@@ -24,11 +24,13 @@ If upgrading from a named volume, [migrate the data](./README.zh-CN.md#从旧版
 - On macOS with OrbStack, run `mkdir -m 700 ./data`.
 - On a standard Linux Docker host, run `sudo install -d -m 0700 -o 10001 -g 10001 ./data`.
 
-Start the service from the project root.
+Start the service with the project script from the project root.
 
 ```sh
-docker compose up -d --build --wait
+./scripts/dev.sh start
 ```
+
+To stop the service, run `./scripts/dev.sh stop`. The container and the data directory on the host are kept. The script uses `compose.yaml`, so you can also run `docker compose` commands directly.
 
 Open [Benchley](http://127.0.0.1:8000), choose Claude, and enter a provider name, API base URL, and key. Select the protocol and authentication method under advanced settings. Test the connection, fetch `/v1/models`, and select the model IDs to evaluate. Progress updates live, and completed cases can be inspected from task history.
 
