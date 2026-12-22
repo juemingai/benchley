@@ -31,6 +31,14 @@ _COMMON = frozenset(
     stream_basic stream_tool stream_wrong_type
     context_isolation system_override hidden_prompt_recite
     service_tier_auto perf_latency perf_concurrency model_echo multi_channel replay_detect
+    knowledge_cutoff llm_fingerprint model_attribution random_number
+""".split()
+)
+# 这些用例自行控制参数，任务级推理等级会改变测试条件或耗尽输出预算。
+_FIXED_EFFORT = frozenset(
+    """
+    channel_fingerprint token_audit cache_prewarm
+    knowledge_cutoff llm_fingerprint model_attribution safety_baseline random_number
 """.split()
 )
 _EXTRA = {
@@ -120,9 +128,8 @@ def _tools(body: dict, dest: dict, chat: bool):
 def generation_body(protocol: str, body: dict, key: str, effort: str) -> dict:
     """构造单次生成请求，不修改复用的用例参数或上一次结果。"""
     params = dict(body)
-    if key != "stream_wrong_type":
-        params["stream"] = True
-    use_default = key not in {"channel_fingerprint", "token_audit", "cache_prewarm"}
+    params.setdefault("stream", True)
+    use_default = key not in _FIXED_EFFORT
     if use_default and effort != "auto" and "output_config" not in params and "thinking" not in params:
         params["output_config"] = {"effort": effort}
     if protocol == "anthropic":

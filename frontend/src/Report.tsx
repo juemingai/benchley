@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowLeft, ChevronRight, X, Square, SlidersHorizontal, ClipboardCheck } from 'lucide-react'
-import { api, authTypes, fmtDate, ms, num, protocols, type Row, type Snapshot, type Result } from './api'
+import {
+  api,
+  authTypes,
+  fmtDate,
+  ms,
+  num,
+  protocols,
+  sectionName,
+  PARAM_SECTION,
+  type Row,
+  type Snapshot,
+  type Result,
+} from './api'
 import { Button, ErrorNotice, Status, StatusFilter, labels, Busy } from './ui'
 
 function useTask(id: string) {
@@ -281,7 +293,7 @@ function Summary({ rows }: { rows: Row[] }) {
               const group = rows.filter((r) => r.dimension === name)
               return (
                 <tr key={name}>
-                  <th>{name}</th>
+                  <th>{sectionName(name)}</th>
                   <td>
                     {group.filter(finished).length} / {group.length}
                   </td>
@@ -297,8 +309,8 @@ function Summary({ rows }: { rows: Row[] }) {
         </table>
       </div>
       <p className="caption">
-        通过率 = 通过数 ÷（通过数 + 未通过数 + 异常数）。P50 为完整流式响应的耗时中位数，Token
-        仅汇总上游返回的用量，未提供时显示「—」。
+        通过率 = 通过数 ÷（通过数 + 未通过数 + 异常数）。总耗时 P50
+        统计全部成功的生成请求，首包和首字仅统计流式响应。Token 仅汇总上游返回的用量，未提供时显示「—」。
       </p>
     </>
   )
@@ -308,9 +320,11 @@ function Cases({ id, rows, align }: { id: string; rows: Row[]; align: boolean })
   const [search, setSearch] = useState('')
   const [state, setState] = useState('')
   const [opened, open] = useState<Row>()
+  if (align && !rows.some((r) => r.dimension === PARAM_SECTION))
+    return <div className="empty">本次未选择参数对齐测试</div>
   const cases = rows.filter(
     (r) =>
-      (!align || r.dimension === '参数验证') &&
+      (!align || r.dimension === PARAM_SECTION) &&
       (!state || r.status === state) &&
       [r.param, r.id, r.title, r.group, r.dimension]
         .join(' ')
@@ -458,6 +472,9 @@ export default function Report({ id }: { id: string }) {
               官网: config.website || '未填写',
               认证字段: authTypes[config.auth],
               推理等级: config.effort,
+              测试项目: config.sections?.map(sectionName).join('、') ?? '全部项目',
+              响应方式: (config.stream ?? true) ? '流式' : '同步',
+              重复轮数: (config.repeat ?? 1) + ' 轮',
               自定义请求头: config.header_names.join('、') || '无',
               结束时间: task.ended ? fmtDate(task.ended) : '—',
             }).map(([k, v]) => (

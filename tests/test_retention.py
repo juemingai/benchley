@@ -98,7 +98,11 @@ def test_cache_ttl_uses_seed_count_even_if_attempts_are_summaries(monkeypatch):
     def handle(req):
         write, read = next(counts)
         data = list(messages(MODEL, "ok", "demo"))
-        data[0]["message"]["usage"].update(cache_creation_input_tokens=write, cache_read_input_tokens=read)
+        data[0]["message"]["usage"].update(
+            cache_creation_input_tokens=write,
+            cache_read_input_tokens=read,
+            cache_creation=dict(ephemeral_1h_input_tokens=write, ephemeral_5m_input_tokens=0),
+        )
         return sse(data)
 
     result = run(monkeypatch, {"cache_ttl_seed", "cache_1h_ttl"}, handle)["cache_1h_ttl"]

@@ -15,7 +15,7 @@
 
 **Two providers offer the same model. Which API should you use?**
 
-Benchley is a self-hosted web app for testing Claude APIs. Run the same streaming tests against different providers and inspect request traces, parameter behavior, latency, and reported token usage. ChatGPT and Gemini are listed as upcoming model families.
+Benchley is a self-hosted web app for testing Claude APIs. Run the same tests against different providers and inspect request traces, parameter behavior, latency, and reported token usage. ChatGPT and Gemini are listed as upcoming model families.
 
 ## Quick start
 
@@ -32,13 +32,13 @@ Start the service with the project script from the project root.
 
 To stop the service, run `./scripts/dev.sh stop`. The container and the data directory on the host are kept. The script uses `compose.yaml`, so you can also run `docker compose` commands directly.
 
-Open [Benchley](http://127.0.0.1:8000), choose Claude, and enter a provider name, API base URL, and key. Select the protocol and authentication method under advanced settings. Test the connection, fetch `/v1/models`, and select the model IDs to evaluate. Progress updates live, and completed cases can be inspected from task history.
+Open [Benchley](http://127.0.0.1:8000), choose Claude, and enter a provider name, API base URL, and key. Select the protocol and authentication method under advanced settings. Test the connection, fetch `/v1/models`, and select the model IDs to evaluate. Then choose the test sections, response mode (synchronous by default, or streaming), and 1 or 10 repeat rounds. Progress updates live, and completed cases can be inspected from task history.
 
 **Real requests may incur significant charges.** Tests include long inputs, multiple rounds, and bursts of 10 and 20 concurrent requests. Use the [local mock provider](./tests/README.md) for an offline trial.
 
 ## Coverage
 
-The suite adapts the scripts and cases from `testing-anthropic-messages-compat`. The default run excludes the million-token context case. Anthropic Messages supports 175 cases, OpenAI Chat Completions 74, and OpenAI Responses 75. Cases with no equivalent in the selected protocol are excluded from scoring. All normal generation requests require streaming SSE. Metadata endpoints and intentionally malformed requests retain their original behavior.
+The suite adapts the scripts and cases from `testing-anthropic-messages-compat`. The default run excludes the million-token context case. Seven sections run by default: model identity, protocol conformance, capabilities, prompt injection, channel authenticity, concurrency, and prompt caching. Parameter alignment is optional; it sends valid and invalid values for each API parameter to find unsupported, ignored, or unvalidated ones. Anthropic Messages supports 45 default cases (182 with parameter alignment), OpenAI Chat Completions 16 (78), and OpenAI Responses 16 (79). The identity section includes a safety baseline that sends three disallowed requests to check how they are refused; the upstream may log them. Cases with no equivalent in the selected protocol are excluded from scoring. Generation requests are synchronous unless streaming is selected; dedicated streaming, latency, safety, and structure checks choose their own mode. Metadata endpoints and intentionally malformed requests retain their original behavior.
 
 ## Deployment
 

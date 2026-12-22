@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import engine, main
+from backend.engine.sections import DEFAULT_SECTIONS, PARAM
 from tests.mock_provider import MODELS, TOKEN, serve
 
 
@@ -37,9 +38,9 @@ def connect(client, config):
     return dict(config=config, token=response.json()["token"])
 
 
-def run_inline(self, config, models, specs):
-    tid = self.store.create(config.public(), models, specs)
-    main.run_task(self.store.root, tid, config.model_dump(), models)
+def run_inline(self, config, models, specs, options):
+    tid = self.store.create(config.public() | options, models, specs)
+    main.run_task(self.store.root, tid, config.model_dump() | options, models)
     return tid
 
 
@@ -94,6 +95,7 @@ def test_cross_origin_post():
         assert client.post(path, content="{}").status_code == 415
 
 
+@pytest.mark.parametrize("streaming", [True, False])
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
 @pytest.mark.parametrize("auth", ["bearer", "x-api-key"])
 @pytest.mark.parametrize(
@@ -104,7 +106,7 @@ def test_cross_origin_post():
         ("responses", "/v1/responses"),
     ],
 )
-def test_flow(config, host, auth, protocol, path, monkeypatch):
+def test_flow(config, host, auth, protocol, path, streaming, monkeypatch):
     config["base_url"] = config["base_url"].replace("127.0.0.1", host)
     config.update(protocol=protocol, auth=auth)
     monkeypatch.setattr(main.Workers, "start", run_inline)
@@ -112,11 +114,11 @@ def test_flow(config, host, auth, protocol, path, monkeypatch):
     with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         assert client.get("/api/health").json() == {"status": "ok"}
         session = connect(client, config)
-        payload = dict(session, models=list(MODELS))
+        payload = dict(session, models=list(MODELS), sections=[PARAM], stream=streaming)
         assert client.post("/api/tasks", json=payload).status_code == 400
         listing = client.post("/api/models", json=session).json()
         assert listing["models"] == list(MODELS)
-        assert listing["applicable"] == listing["total"] == 1
+        assert {s["name"]: s["total"] for s in listing["sections"] if s["total"]} == {PARAM: 1}
         for invalid in (["missing"], [MODELS[0]] * 2):
             assert client.post("/api/tasks", json=dict(session, models=invalid)).status_code == 400
         create = client.post("/api/tasks", json=payload)
@@ -135,10 +137,11 @@ def test_flow(config, host, auth, protocol, path, monkeypatch):
         result = client.get(task + "/cases/0/0").json()
         assert result["output_tokens"] == 12
         request = result["attempts"][0]["request"]
-        assert request["path"] == path and request["body"]["stream"] is True
+        assert request["path"] == path and request["body"]["stream"] is streaming
         assert ("authorization" in request["headers"]) == (auth == "bearer")
         assert ("x-api-key" in request["headers"]) == (auth == "x-api-key")
         assert "x-provider-key" in request["headers"]
+        assert history[0]["config"]["stream"] is streaming
         assert "索引" in client.get(task + "/cases/1/0").json()["attempts"][0]["raw_text"]
         assert "非流式响应" in client.get(task + "/cases/2/0").json()["attempts"][0]["raw_text"]
         for secret in (TOKEN, *config["headers"].values()):
@@ -321,3 +324,57 @@ def test_redacted_attempts_and_worker_failure(config, tmp_path, monkeypatch):
         for secret in (TOKEN, *config["headers"].values()):
             assert secret not in json.dumps([task, result])
             assert secret.encode() not in (tmp_path / "benchley.db").read_bytes()
+
+
+def test_task_options(config, monkeypatch):
+    started = {}
+
+    def start(self, config, models, specs, options):
+        started.update(specs=specs, options=options)
+        return "0" * 32
+
+    monkeypatch.setattr(main.Workers, "start", start)
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
+        session = connect(client, config)
+        sections = client.post("/api/models", json=session).json()["sections"]
+        assert [s["name"] for s in sections if s["default"]] == list(DEFAULT_SECTIONS)
+        assert all(s["description"] and s["applicable"] for s in sections)
+        payload = dict(session, models=[MODELS[0]])
+        for invalid in (
+            {"sections": []},
+            {"sections": ["未知"]},
+            {"sections": [PARAM] * 2},
+            {"repeat": 2},
+        ):
+            assert client.post("/api/tasks", json=payload | invalid).status_code == 422
+        # 不传选项时采用七大板块、同步、1 轮。
+        assert client.post("/api/tasks", json=payload).status_code == 201
+        assert started["options"] == dict(sections=list(DEFAULT_SECTIONS), stream=False, repeat=1)
+        assert len(started["specs"]) == 45
+
+
+def test_inapplicable_sections_are_rejected(config):
+    config["protocol"] = "chat"
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
+        session = connect(client, config)
+        client.post("/api/models", json=session)
+        payload = dict(session, models=[MODELS[0]], sections=["缓存命中率"])
+        response = client.post("/api/tasks", json=payload)
+        assert response.status_code == 400 and "不适用" in response.text
+
+
+def test_selected_sections_keep_case_indices(config, tmp_path, monkeypatch):
+    """只选部分项目时，结果仍写入对应的用例行。"""
+    monkeypatch.setattr(main.Workers, "start", run_inline)
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
+        session = connect(client, config)
+        client.post("/api/models", json=session)
+        payload = dict(session, models=[MODELS[0]], sections=["渠道真伪"])
+        task = "/api/tasks/" + client.post("/api/tasks", json=payload).json()["id"]
+        rows = client.get(task).json()["cases"]
+        assert {r["dimension"] for r in rows} == {"渠道真伪"}
+        assert [r["key"] for r in rows if r["requests"] == 12] == ["multi_channel"]
+        assert all(r["status"] in {"passed", "failed", "skipped"} for r in rows)
+        # 同步响应只计入总耗时，不产生首包和首字数据。
+        latencies = next(r["latencies"] for r in rows if r["key"] == "multi_channel")
+        assert all(ttfb is None and text is None and total is not None for ttfb, text, total in latencies)

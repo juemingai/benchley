@@ -1,0 +1,12 @@
+本目录的数据来自开源项目 KBF（Knowledge Boundary as Fingerprint）
+
+- 仓库：https://github.com/Ooo0ption/KBF
+- 版本：commit 00e2dd0（2026-12-17）
+- 许可证：Apache License 2.0（全文见同目录 LICENSE）
+
+修改说明：
+- probes.json 由 testing-anthropic-messages-compat 技能的 kbf_import.py 从 KBF 的 probes/reference/*.json 生成，只保留判分所需字段
+  （参考模型 id、型号、家族、收录日期、渠道、自测不一致数与题数，以及每道题的领域、名称、参考值），
+  并新增 family 字段（按模型厂商归类）。题目与参考值未作改动。
+- 题目模板、领域容差、批次格式与 SAME/DIFF 判定方法依照 KBF 的描述在同目录 __init__.py 中重新实现，
+  没有复制或执行 KBF 的代码；多候选归因（__init__.py 的 attribute）为该技能新增的启发式方法，不属于 KBF。

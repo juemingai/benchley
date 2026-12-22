@@ -132,9 +132,11 @@ class Store:
                 tmp.unlink(missing_ok=True)
             attempts = result.get("attempts", [])
             latencies = [
-                [a.get(k) for k in ("ttfb_ms", "first_text_ms", "latency_ms")]
+                # 同步响应一次返回，没有首包和首字耗时。
+                [a.get(k) if a.get("stream") else None for k in ("ttfb_ms", "first_text_ms")]
+                + [a.get("latency_ms")]
                 for a in attempts
-                if a.get("stream")
+                if a.get("generation")
                 and a.get("status") == 200
                 and not (a.get("stream_error") or a.get("error"))
             ]

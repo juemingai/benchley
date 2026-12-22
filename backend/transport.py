@@ -7,7 +7,7 @@ from contextlib import nullcontext
 import httpx
 
 from . import retention
-from .adapters.stream import JSONDepthError, decode_stream, read_json
+from .adapters.stream import JSONDepthError, decode_body, decode_stream, read_json
 from .protocols import PATHS, generation_body
 from .response import iter_response_bytes
 
@@ -60,7 +60,10 @@ def do_request(
     if path.split("?")[0] not in {"/v1/messages", "/v1/models", "/v1/messages/count_tokens"}:
         raise ValueError("未知的评测接口")
     protocol = config["protocol"]
-    stream = path == "/v1/messages" and raw_body is None and key != "stream_wrong_type"
+    generation = path == "/v1/messages"
+    # 故意发送的损坏 JSON 和非法 stream 值不校验响应格式。
+    checked = generation and raw_body is None and key != "stream_wrong_type"
+    stream = checked and body.get("stream", True) is True
     if path == "/v1/messages":
         path = PATHS[protocol]
         if raw_body is None:
@@ -79,6 +82,7 @@ def do_request(
             "body": raw_body if raw_body is not None else body,
         },
         "stream": stream,
+        "generation": generation,
         "status": None,
         "headers": {},
         "body": None,
@@ -142,13 +146,23 @@ def do_request(
     if times:
         out["ttfb_ms"] = times[0]
     is_sse = out["headers"].get("content-type", "").partition(";")[0].strip().lower() == "text/event-stream"
+    malformed = (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError)
     if stream and out["status"] == 200 and is_sse:
         try:
             decode_stream(protocol, raw, ends, times, out)
         except JSONDepthError as exc:
             out["error"] = out["error"] or str(exc)
-        except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError) as exc:
+        except malformed as exc:
             out["stream_error"] = f"SSE 解析失败：{exc}"
+    elif checked and not stream and out["status"] == 200:
+        try:
+            if is_sse:
+                raise ValueError("stream=false 但服务商返回了 text/event-stream")
+            out["body"] = decode_body(protocol, read_json(out["raw_text"]))
+        except JSONDepthError as exc:
+            out["error"] = out["error"] or str(exc)
+        except malformed as exc:
+            out["stream_error"] = f"响应解析失败：{exc}"
     else:
         if stream and out["status"] == 200:
             out["stream_error"] = "stream=true 但服务商未返回 text/event-stream"

@@ -37,6 +37,7 @@ def summary(attempt):
         "retry",
         "status",
         "stream",
+        "generation",
         "ttfb_ms",
         "first_token_ms",
         "first_text_ms",

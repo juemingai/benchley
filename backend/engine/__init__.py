@@ -12,8 +12,8 @@ from typing import Callable
 
 from .. import protocols, retention, transport
 from ..store import scrubber
+from .cases import CASES as BASE_CASES
 from .cases import (
-    CASES,
     DEFAULT_MAX_TOKENS,
     NEGATIVE,
     PROBE,
@@ -21,17 +21,37 @@ from .cases import (
     Dependency,
     SkipCase,
     detect_family,
-    dimension,
 )
 from .checks import FAIL, PASS, SKIP, WARN, RunResult, judge, resolve_kind
+from .core_cases import CORE_CASES
+from .sections import REPEAT_KEYS, dimension, repeat_need
+
+CASES = [*BASE_CASES, *CORE_CASES]
+# 多次采样的用例自行统计失败样本，个别请求未完成时不直接判为不通过。
+_TOLERANT = frozenset(c.key for c in CORE_CASES if c.key not in {"stream_schema", "message_schema"})
 
 
-def _suite():
+def _suite(sections=None):
     # 超大上下文不属于默认套件，不能因为选择了“全部”就自动产生百万 token 花费。
-    return [c for c in CASES if "huge" not in c.tags]
+    return [
+        c
+        for c in CASES
+        if "huge" not in c.tags and (sections is None or dimension(c.group, c.key) in sections)
+    ]
 
 
-def catalog(protocol: str) -> list[dict]:
+def _phases(suite):
+    """返回并发、依赖和独占三个阶段的用例。1h 缓存验证需等待约 6 分钟，等待时间尽量与其他用例重叠。"""
+    first = [c for c in suite if not c.after and not c.exclusive]
+    first.sort(key=lambda c: c.key != "cache_ttl_seed")  # 最先写入缓存，尽早开始计时
+    dependent = [c for c in suite if c.after and not c.exclusive]
+    # 会发请求的独占用例先跑，再读取 1h 缓存，最后执行汇总全部响应的用例。
+    rank = {"cache_1h_ttl": 1, "sig_source": 2, "subscription_check": 2, "stream_schema": 2, "message_schema": 2}
+    exclusive = sorted((c for c in suite if c.exclusive), key=lambda c: rank.get(c.key, 0))
+    return first, dependent, exclusive
+
+
+def catalog(protocol: str, sections=None) -> list[dict]:
     return [
         {
             "key": c.key,
@@ -46,7 +66,7 @@ def catalog(protocol: str) -> list[dict]:
             "severity": c.severity,
             "reference": c.reference,
         }
-        for c in _suite()
+        for c in _suite(sections)
     ]
 
 
@@ -63,6 +83,8 @@ class _Context:
         self.config = config
         self.protocol = config["protocol"]
         self.model = model
+        self.stream = config.get("stream", False)
+        self.repeat = config.get("repeat", 1)
         self.family = detect_family(model)
         self.result = result
         self.results = results
@@ -91,8 +113,8 @@ class _Context:
             if not case.no_model:
                 body.setdefault("model", self.model)
             if path == "/v1/messages":
-                # stream_wrong_type 故意指定非法值，invalid_json_body 走 raw_body。
-                body.setdefault("stream", True)
+                # 流式专项、延迟测试和 stream_wrong_type 自行指定，其余用例跟随任务设置。
+                body.setdefault("stream", self.stream)
         with self._lock:
             self._round += 1
             number = self._round
@@ -135,7 +157,7 @@ class _Context:
             saved = self.attempts[response["round"], response["retry"]]
             if not saved.get("summary_only"):
                 saved.update(label=label, note=_preview(note))
-            self.dependency.observe(response)
+            self.dependency.observe(response, self.result.kind != NEGATIVE)
             r = self.result
             r.round_count += 1
             r.status_code = response["status"]
@@ -153,7 +175,7 @@ def _single(ctx, r):
     if body is not None and c.method == "POST" and not c.no_defaults:
         body.setdefault("max_tokens", DEFAULT_MAX_TOKENS)
     res = ctx.send(body, c.method, path, headers=c.headers, raw_body=c.raw_body)
-    ctx.dependency.observe(res)
+    ctx.dependency.observe(res, r.kind != NEGATIVE)
     r.request = res["request"]
     r.status_code = res["status"]
     r.retries = res["retry"]
@@ -161,6 +183,7 @@ def _single(ctx, r):
     r.ttfb_ms = res["ttfb_ms"]
     r.ttft_ms = res["first_text_ms"]
     r.transport_error = res["error"]
+    r.stream = res["stream"]
     r.stream_error = res["stream_error"]
     r.raw_text = res["raw_text"]
     r.events = res["events"]
@@ -240,11 +263,13 @@ def _record(r, attempts, usage):
     return record
 
 
-def _execute(ctx):
-    r = ctx.result
+def _run_round(ctx, r):
+    """执行一轮用例并得出判定。重复执行时每轮使用独立的 RunResult。"""
+    ctx.result = r
     r.kind, r.expect = resolve_kind(ctx, r.case)
     if ctx.protocol != "anthropic" and r.case.key == "stream_tool":
         r.expect = "工具参数增量拼接完整且 city=广州"
+    before = set(ctx.attempts)
     start = time.monotonic()
     try:
         if not protocols.applicable(ctx.protocol, r.case.key):
@@ -263,12 +288,12 @@ def _execute(ctx):
         r.transport_error = f"用例执行异常 {type(exc).__name__}：{exc}"
         r.issues.append(("fail", r.transport_error))
     r.latency_ms = round((time.monotonic() - start) * 1000)
-    attempts = [ctx.attempts[k] for k in sorted(ctx.attempts)]
-    if r.case.custom:
+    attempts = [ctx.attempts[k] for k in sorted(ctx.attempts.keys() - before)]
+    if r.case.custom and r.case.key not in _TOLERANT:
         # 多轮专项会自行统计业务指标，任何一轮断流都不能据此误判为成功。
         for a in attempts:
             # token_audit 的计数接口不可用时只标记跳过，不误报模型生成失败。
-            if not a["stream"]:
+            if not a["generation"]:
                 continue
             problem = a["stream_error"] or a["error"]
             if problem:
@@ -276,8 +301,56 @@ def _execute(ctx):
                 r.stream_error = a["stream_error"] or r.stream_error
                 r.transport_error = a["error"] or r.transport_error
                 r.issues.append(("fail", f"第 {a['round']} 次请求未完成，{problem}"))
+    return attempts
+
+
+def _headline(r) -> str:
+    return next((m for level in ("fail", "warn", "info") for lvl, m in r.issues if lvl == level), "—")
+
+
+def _run_repeated(ctx, case):
+    """连跑多轮，至少 90% 的轮次通过才判通过。返回代表轮，其余未完全通过的轮次写入判定说明。"""
+    rounds = []
+    for number in range(1, ctx.repeat + 1):
+        r = RunResult(case=case)
+        for a in _run_round(ctx, r):
+            a["label"] = f"第 {number} 轮" + (f" · {a['label']}" if a.get("label") else "")
+        if number == 1 and r.verdict in (SKIP, "NA"):
+            return r  # 依赖接口不可用或协议不适用时，重复执行没有意义。
+        rounds.append(r)
+        r.raw_text, r.events = r.raw_text[:160], []  # 已完成判分，释放本轮原文。
+    counted = [r for r in rounds if r.verdict != SKIP]
+    good = [r for r in counted if r.verdict in (PASS, WARN)]
+    need = repeat_need(len(counted))
+    passed = len(good) >= need
+    pool = good if passed else [r for r in counted if r not in good]
+    wanted = PASS if passed else FAIL
+    base = next((r for r in pool if r.verdict == wanted), pool[0])
+    marks = "".join({PASS: "✓", WARN: "⚠", SKIP: "－"}.get(r.verdict, "✕") for r in rounds)
+    summary = f"{len(good)}/{len(counted)} 轮通过（需 ≥ {need}）"
+    notes = {}
+    for number, r in enumerate(rounds, 1):
+        if r is not base and r.verdict != PASS:
+            level = "warn" if passed or r.verdict == WARN else "fail"
+            notes.setdefault((level, _headline(r)), []).append(str(number))
+    base.metrics = {"重复轮次": summary, "逐轮结论": marks, **base.metrics}
+    base.issues += [(level, f"第 {'、'.join(ids)} 轮：{text}") for (level, text), ids in notes.items()]
+    if passed:
+        base.verdict = WARN if any(level == "warn" for level, _ in base.issues) else PASS
+    else:
+        base.issues.insert(0, ("fail", f"连跑 {len(rounds)} 轮，仅 {summary}。{_headline(base)}"))
+    base.latency_ms = sum(r.latency_ms for r in rounds)
+    return base
+
+
+def _execute(ctx):
+    r = ctx.result
+    if ctx.repeat > 1 and r.case.key in REPEAT_KEYS:
+        r = _run_repeated(ctx, r.case)
+    else:
+        _run_round(ctx, r)
     ctx.dependency.complete(r)
-    return _record(r, attempts, ctx.usage)
+    return _record(r, [ctx.attempts[k] for k in sorted(ctx.attempts)], ctx.usage)
 
 
 def evaluate(
@@ -288,7 +361,7 @@ def evaluate(
     cancelled: Callable[[], bool],
 ) -> None:
     """同步评测一个模型。回调串行执行，调用方负责脱敏并逐条持久化。"""
-    suite = _suite()
+    suite = _suite(config.get("sections"))
     results: dict[str, Dependency] = {}
     lock = threading.Lock()
     with transport.make_client() as client:
@@ -323,11 +396,8 @@ def evaluate(
                         logging.error("无法保存用例 %s 的错误摘要", case.key)
                 results[case.key] = dependency
 
+        first, dependent, exclusive = _phases(suite)
         with ThreadPoolExecutor(max_workers=4, thread_name_prefix="benchley-case") as pool:
-            list(pool.map(run, (c for c in suite if not c.after and not c.exclusive)))
-        for c in suite:
-            if c.after and not c.exclusive:
-                run(c)
-        for c in suite:
-            if c.exclusive:
-                run(c)
+            list(pool.map(run, first))
+        for c in [*dependent, *exclusive]:
+            run(c)

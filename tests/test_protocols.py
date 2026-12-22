@@ -4,9 +4,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from backend.adapters.stream import decode_body
 from backend.protocols import PATHS, applicable, generation_body
 from backend.transport import build_headers, do_request
-from tests.mock_provider import chat, messages, responses
+from tests.mock_provider import chat, complete, messages, responses
 
 CONFIG = dict(
     base_url="https://example.invalid/base",
@@ -293,3 +294,51 @@ def test_heartbeats_cannot_keep_a_request_open_forever(monkeypatch, completed):
     assert result["latency_ms"] == 3000
     if completed:
         assert result["body"]["content"][0]["text"] == "部分输出"
+
+
+@pytest.mark.parametrize("protocol", list(PATHS))
+def test_sync_response_matches_stream(protocol):
+    path = PATHS[protocol]
+
+    def handle(request):
+        data = json.loads(request.content)
+        assert data["stream"] is False and "stream_options" not in data
+        assert "accept" not in request.headers or "event-stream" not in request.headers["accept"]
+        return httpx.Response(200, json=complete(path, "claude-test", "索引", "demo"))
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        res = do_request(
+            dict(CONFIG, protocol=protocol), "POST", "/v1/messages", {**BODY, "stream": False}, client=client
+        )
+    assert res["generation"] and not res["stream"] and res["events"] == []
+    assert res["error"] is None and res["stream_error"] is None
+    body = res["body"]
+    assert body["content"] == [{"type": "text", "text": "索引"}] and body["stop_reason"] == "end_turn"
+    assert (body["usage"]["input_tokens"], body["usage"]["output_tokens"]) == (21, 12)
+
+
+def test_sync_chat_tool_calls():
+    call = {"id": "call_1", "type": "function", "function": {"name": "f", "arguments": '{"a": 1}'}}
+    message = {"role": "assistant", "content": None, "tool_calls": [call]}
+    body = decode_body("chat", {"id": "x", "choices": [{"message": message, "finish_reason": "tool_calls"}]})
+    assert body["content"] == [{"type": "tool_use", "id": "call_1", "name": "f", "input": {"a": 1}}]
+    assert body["stop_reason"] == "tool_use"
+
+
+@pytest.mark.parametrize("protocol", list(PATHS))
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, text="data: {}\n\n", headers={"content-type": "text/event-stream"}),
+        httpx.Response(200, json={"error": "ignored"}),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, text="<html>"),
+    ],
+)
+def test_malformed_sync_response(protocol, response):
+    response = httpx.Response(200, headers=response.headers, content=response.content)
+    with httpx.Client(transport=httpx.MockTransport(lambda _: response)) as client:
+        res = do_request(
+            dict(CONFIG, protocol=protocol), "POST", "/v1/messages", {**BODY, "stream": False}, client=client
+        )
+    assert res["stream_error"] and res["body"] is None and res["raw_text"]

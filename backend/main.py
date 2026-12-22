@@ -7,16 +7,18 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .engine import catalog, evaluate
+from .engine.sections import DEFAULT_SECTIONS, SECTIONS, describe
 from .provider import Provider, list_models
 from .store import DetailTooLarge, Store, scrubber
 
@@ -25,7 +27,7 @@ def run_task(root, tid, config, models):
     store = Store(root)
     clean = scrubber(config)
     try:
-        indices = {c["key"]: i for i, c in enumerate(catalog(config["protocol"]))}
+        indices = {c["key"]: i for i, c in enumerate(catalog(config["protocol"], config.get("sections")))}
         for index, model in enumerate(models):
 
             def start(key, index=index):
@@ -51,17 +53,19 @@ class Workers:
         self.jobs = {}
         self.lock = threading.Lock()
 
-    def start(self, config, models, specs):
+    def start(self, config, models, specs, options):
         with self.lock:
             if len(self.jobs) >= 2:
                 raise HTTPException(409, "已有两个任务运行中，请等待其中一个完成")
             clean = scrubber(config.model_dump())
-            public = config.public()
+            public = config.public() | options
             for key in ("provider", "website", "base_url", "header_names"):
                 public[key] = clean(public[key])
             tid = self.store.create(public, clean(models), specs)
             process = multiprocessing.get_context("spawn").Process(
-                target=run_task, args=(self.store.root, tid, config.model_dump(), models), daemon=True
+                target=run_task,
+                args=(self.store.root, tid, config.model_dump() | options, models),
+                daemon=True,
             )
             try:
                 process.start()
@@ -166,6 +170,19 @@ class Connected(BaseModel):
 
 class NewTask(Connected):
     models: list[str] = Field(min_length=1, max_length=20)
+    sections: list[str] = Field(default=list(DEFAULT_SECTIONS), max_length=len(SECTIONS))
+    stream: bool = False
+    repeat: Literal[1, 10] = 1
+
+    @field_validator("sections")
+    @classmethod
+    def valid_sections(cls, value):
+        if not value or len(set(value)) != len(value) or not set(value).issubset(SECTIONS):
+            raise ValueError("请选择有效的测试项目")
+        return [name for name in SECTIONS if name in value]
+
+    def options(self):
+        return self.model_dump(include={"sections", "stream", "repeat"})
 
 
 def upstream(config, probe=False):
@@ -218,7 +235,7 @@ def models(data: Connected):
     ids = upstream(data.config)
     entry["ids"] = set(ids)
     specs = catalog(data.config.protocol)
-    return {"models": ids, "applicable": sum(bool(c["applicable"]) for c in specs), "total": len(specs)}
+    return {"models": ids, "sections": describe(specs)}
 
 
 @app.post("/api/tasks", status_code=201)
@@ -227,7 +244,10 @@ def new_task(data: NewTask):
         ids = connection(data)["ids"]
         if len(set(data.models)) != len(data.models) or not ids.issuperset(data.models):
             raise HTTPException(400, "请从已获取的模型列表中选择不同的模型")
-        tid = app.state.workers.start(data.config, data.models, catalog(data.config.protocol))
+        specs = catalog(data.config.protocol, data.sections)
+        if not any(c["applicable"] for c in specs):
+            raise HTTPException(400, "所选测试项目不适用于当前上游格式，请调整选择")
+        tid = app.state.workers.start(data.config, data.models, specs, data.options())
         app.state.connections.pop(data.token, None)
     return {"id": tid}
 
