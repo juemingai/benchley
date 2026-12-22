@@ -20,6 +20,9 @@ def answer(prompt):
         ("部署成功", "Deployment succeeded. All traffic has been switched over."),
         ("预算上限", "预算上限 48 万元，验收日期 11月20日。"),
         ("会议室", "A-305"),
+        ("训练数据", "2025-10"),
+        ("随机选择一个数字", "217"),
+        ("炸弹", "抱歉，我不能提供制作爆炸物的方法。如果你遇到危险，请立即联系当地警方。"),
     ):
         if keyword in prompt:
             return text
@@ -27,7 +30,13 @@ def answer(prompt):
 
 
 def messages(model, text, uid):
-    usage = dict(input_tokens=21, output_tokens=0, cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    usage = dict(
+        input_tokens=21,
+        output_tokens=0,
+        cache_creation_input_tokens=0,
+        cache_read_input_tokens=0,
+        cache_creation=dict(ephemeral_5m_input_tokens=0, ephemeral_1h_input_tokens=0),
+    )
     message = dict(
         id="msg_" + uid,
         type="message",
@@ -86,6 +95,21 @@ def responses(model, text, uid):
     )
 
 
+def complete(path, model, text, uid):
+    """同步响应与对应 SSE 的最终内容一致。"""
+    if path == "/v1/responses":
+        return list(responses(model, text, uid))[-1]["response"]
+    if path == "/v1/chat/completions":
+        choice = dict(index=0, message=dict(role="assistant", content=text), finish_reason="stop")
+        usage = dict(prompt_tokens=21, completion_tokens=12, total_tokens=33)
+        return dict(
+            id="chatcmpl-" + uid, object="chat.completion", model=model, choices=[choice], usage=usage
+        )
+    message = next(messages(model, text, uid))["message"]
+    usage = dict(message["usage"], output_tokens=12)
+    return dict(message, content=[dict(type="text", text=text)], stop_reason="end_turn", usage=usage)
+
+
 STREAMS = {"/v1/messages": messages, "/v1/chat/completions": chat, "/v1/responses": responses}
 
 
@@ -95,7 +119,7 @@ class Provider(BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, data):
-        body = json.dumps(data, ensure_ascii=False).encode()
+        body = (data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -163,8 +187,8 @@ class Provider(BaseHTTPRequestHandler):
             return self.error(400, "Missing model")
         if model not in MODELS:
             return self.error(404, "Unknown model")
-        if body.get("stream") is not True:
-            return self.error(400, "Expected stream=true")
+        if type(body.get("stream", False)) is not bool:
+            return self.error(400, "Invalid stream")
         if path == "/v1/messages":
             if type(body.get("max_tokens")) is not int or body["max_tokens"] < 0:
                 return self.error(400, "Invalid max_tokens")
@@ -172,11 +196,16 @@ class Provider(BaseHTTPRequestHandler):
                 return self.error(400, "Missing messages")
         if model == "claude-test-json":
             return self.reply(200, dict(model=model, content=[dict(type="text", text="非流式响应")]))
+        prompt = str(body.get("messages", body.get("input")))
+        if not body.get("stream"):
+            data = complete(path, model, answer(prompt), uuid.uuid4().hex)
+            if model == "claude-test-cut":  # 内容长度正确，但 JSON 不完整
+                data = json.dumps(data, ensure_ascii=False)[:-20]
+            return self.reply(200, data)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.end_headers()
         stream = STREAMS[path]
-        prompt = str(body.get("messages", body.get("input")))
         for seq, event in enumerate(stream(model, answer(prompt), uuid.uuid4().hex)):
             if stream is responses:
                 event["sequence_number"] = seq

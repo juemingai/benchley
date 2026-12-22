@@ -11,8 +11,8 @@
 
 | 模型 | 返回内容 |
 | --- | --- |
-| `claude-sonnet-4-6` | 模拟正常流式输出，可验证基础问答、翻译、并发等用例 |
-| `claude-test-cut` | 发送一段正文后断流，详情应保留已收到的内容 |
-| `claude-test-json` | HTTP 200 返回普通 JSON，流式验证应失败 |
+| `claude-sonnet-4-6` | 按请求返回正常的同步或流式输出，可验证基础问答、翻译、并发等用例 |
+| `claude-test-cut` | 流式请求发送一段正文后断流，同步请求返回不完整的 JSON，详情应保留已收到的内容 |
+| `claude-test-json` | HTTP 200 返回字段不全的普通 JSON，流式和同步验证均应失败 |
 
 模拟服务只返回示例数据，不会调用真实模型。它不实现全部模型能力，不能用其通过率评价真实服务商。自动化测试可用 `from tests.mock_provider import serve`，再通过 `with serve() as url:` 取得随机端口的地址，退出上下文后自动关闭服务。

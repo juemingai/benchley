@@ -1,4 +1,4 @@
-"""将三种 SSE 响应转换为技能判定器使用的 Message，保留源事件。"""
+"""将三种协议的 SSE 与 JSON 响应转换为技能判定器使用的 Message，保留源事件。"""
 
 import json
 import re
@@ -96,6 +96,23 @@ def decode_stream(protocol, raw, ends, times, out):
     if protocol == "chat" and not done:
         raise ValueError("流被截断，缺少 [DONE]")
     out["body"] = {"anthropic": _anthropic, "chat": _chat, "responses": _responses}[protocol](events)
+
+
+def decode_body(protocol, body):
+    """同步响应复用流式转换逻辑，将完整 JSON 视为唯一的终止事件。"""
+    if not isinstance(body, dict):
+        raise ValueError("响应不是 JSON 对象")
+    if protocol == "anthropic":
+        if not isinstance(body.get("content"), list):
+            raise ValueError("响应缺少 content 数组")
+        return body
+    if protocol == "responses":
+        return _responses([{"type": "response.completed", "response": body}])
+    choice = body["choices"][0]
+    message = choice["message"]
+    calls = [{**call, "index": i} for i, call in enumerate(message.get("tool_calls") or [])]
+    choice = {"delta": {**message, "tool_calls": calls}, "finish_reason": choice.get("finish_reason")}
+    return _chat([{**body, "choices": [choice]}])
 
 
 def _anthropic(events):

@@ -12,9 +12,21 @@ export type Config = {
   protocol: keyof typeof protocols
   auth: keyof typeof authTypes
 }
+export type Section = {
+  name: string
+  description: string
+  checks: string[]
+  applicable: number
+  total: number
+  default: boolean
+}
+export type RunOptions = { sections: string[]; stream: boolean; repeat: 1 | 10 }
+export const PARAM_SECTION = '参数验证'
+export const sectionName = (name: string) => (name === PARAM_SECTION ? '参数对齐测试' : name)
 export type Task = {
   id: string
-  config: Config & { header_names: string[] }
+  // 旧任务没有运行选项，当时固定使用流式并运行全部项目。
+  config: Config & { header_names: string[] } & Partial<RunOptions>
   models: string[]
   version: number
   created: number

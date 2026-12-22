@@ -81,17 +81,72 @@ test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ pa
   await page.getByLabel('搜索模型').fill('sonnet')
   await expect(page.getByRole('checkbox', { name: normal })).toBeVisible()
   await expect(page.getByRole('checkbox')).toHaveCount(1)
-  await expect(page.getByRole('button', { name: '开始测试' })).toBeDisabled()
+  const next = page.getByRole('button', { name: '下一步' })
+  await expect(next).toBeDisabled()
   await page.getByRole('checkbox', { name: normal }).check()
   await page.getByLabel('搜索模型').press('Enter')
-  await expect(page.getByRole('button', { name: '开始测试' })).toBeEnabled()
+  await next.click()
+
+  await expect(page.getByRole('heading', { name: '选择测试项目' })).toBeFocused()
+  const start = page.getByRole('button', { name: '开始测试' })
+  const align = page.getByRole('checkbox', { name: /参数对齐测试/ })
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(7)
+  await expect(align).not.toBeChecked()
+  await expect(page.getByText(/检查平台是否支持、是否真正生效/)).toBeVisible()
+  await expect(page.getByRole('radio', { name: /^同步/ })).toBeChecked()
+  await expect(page.getByRole('radio', { name: /^1 轮/ })).toBeChecked()
+  await expect(page.getByText('每个模型运行 45 条用例')).toBeVisible()
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  expect(overflow).toBe(0)
+
+  await page.getByRole('button', { name: '全选' }).click()
+  await expect(align).toBeChecked()
+  await expect(page.getByText('每个模型运行 182 条用例')).toBeVisible()
+  for (const box of await page.getByRole('checkbox').all()) await box.uncheck()
+  await expect(start).toBeDisabled()
+  await page.getByRole('button', { name: '恢复默认' }).click()
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(7)
+  await expect(start).toBeEnabled()
+  // 返回修改模型后保留已选项目。
+  await page.getByRole('checkbox', { name: /稳定性并发/ }).uncheck()
+  await page.getByRole('button', { name: '上一步' }).click()
+  await next.click()
+  await expect(page.getByRole('checkbox', { name: /稳定性并发/ })).not.toBeChecked()
+})
+
+test('默认同步运行七大板块', async ({ page }) => {
+  await configure(page, '默认同步')
+  await page.getByRole('button', { name: '测试连接' }).click()
+  await page.getByRole('button', { name: '获取模型列表' }).click()
+  await page.getByRole('checkbox', { name: normal }).check()
+  await page.getByRole('button', { name: '下一步' }).click()
+  await page.getByRole('button', { name: '开始测试' }).click()
+  const progress = page.getByRole('progressbar', { name: '整体评测进度' })
+  await expect(progress).toHaveAttribute('max', '45')
+  await expect(progress).toHaveJSProperty('position', 1, { timeout: 40_000 })
+
+  await page.getByText('测试配置').click()
+  await expect(page.getByText('同步', { exact: true })).toBeVisible()
+  await expect(page.getByText('1 轮', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /model 回显严格核对/ }).click()
+  const drawer = page.getByRole('dialog')
+  await expect(drawer).toContainText('"stream": false')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '参数对齐' }).click()
+  await expect(page.getByText('本次未选择参数对齐测试')).toBeVisible()
+  await page.getByRole('button', { name: '测试汇总' }).click()
+  for (const name of ['身份真实性', '缓存命中率'])
+    await expect(page.getByRole('row', { name: new RegExp(name) })).toBeVisible()
 })
 
 for (const scenario of [
-  { protocol: 'anthropic', models: [normal], path: '/v1/messages', raw: 'message_stop' },
-  { protocol: 'chat', models: [normal, cut], path: '/v1/chat/completions', raw: '[DONE]' },
+  { protocol: 'anthropic', total: 182, models: [normal], path: '/v1/messages', raw: 'message_stop' },
+  { protocol: 'chat', total: 163, models: [normal, cut], path: '/v1/chat/completions', raw: '[DONE]' },
   {
     protocol: 'responses',
+    total: 163,
     models: [normal, nonStream],
     path: '/v1/responses',
     raw: 'response.completed',
@@ -110,13 +165,16 @@ for (const scenario of [
     for (const model of scenario.models) {
       await page.getByRole('checkbox', { name: model }).check()
     }
+    await page.getByRole('button', { name: '下一步' }).click()
+    await page.getByRole('button', { name: '全选' }).click()
+    await page.getByRole('radio', { name: /^流式/ }).check()
     const progressStream = page.waitForRequest((req) => req.resourceType() === 'eventsource')
     await page.getByRole('button', { name: '开始测试' }).click()
     await expect(page).toHaveURL(/#task\/[0-9a-f]{32}$/)
     await progressStream
     await expect(page.getByRole('heading', { name: provider })).toBeVisible()
     const progress = page.getByRole('progressbar', { name: '整体评测进度' })
-    await expect(progress).toHaveAttribute('max', String(175 * scenario.models.length))
+    await expect(progress).toHaveAttribute('max', String(scenario.total * scenario.models.length))
 
     const firstCase = page.getByRole('button', { name: /业务问答/ })
     const drawer = page.getByRole('dialog')
@@ -135,7 +193,7 @@ for (const scenario of [
 
     await page.getByRole('button', { name: '测试汇总' }).click()
     await expect(page.getByText('通过率', { exact: true })).toBeVisible()
-    await expect(page.getByRole('row', { name: /参数验证/ })).toBeVisible()
+    await expect(page.getByRole('row', { name: /参数对齐测试/ })).toBeVisible()
     await expect(progress).toHaveJSProperty('position', 1, { timeout: 40_000 })
     await page.reload()
     await expect(progress).toHaveJSProperty('position', 1)

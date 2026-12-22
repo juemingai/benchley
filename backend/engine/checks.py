@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 
 from .cases import NEGATIVE, POSITIVE, PROBE, Case, SkipCase, _strip_provider_prefix, model_rule, usage_of
+from .structure import STOP_REASONS
 
 # 官方错误响应中 HTTP 状态码与 error.type 的对应关系
 ERROR_TYPES = {
@@ -16,16 +17,6 @@ ERROR_TYPES = {
     404: "not_found_error",
     413: "request_too_large",
     429: "rate_limit_error",
-}
-STOP_REASONS = {
-    "end_turn",
-    "max_tokens",
-    "stop_sequence",
-    "tool_use",
-    "pause_turn",
-    "compaction",
-    "refusal",
-    "model_context_window_exceeded",
 }
 
 PASS, WARN, FAIL, UNSUPPORTED, SKIP = "PASS", "WARN", "FAIL", "UNSUPPORTED", "SKIP"
@@ -37,6 +28,7 @@ class RunResult:
     kind: str = ""  # 实际生效的用例类型（按模型规则解析后）
     expect: str = ""
     request: dict = field(default_factory=dict)
+    stream: bool = False
     stream_error: str | None = None
     status_code: int | None = None
     latency_ms: int | None = None
@@ -49,6 +41,7 @@ class RunResult:
     transport_error: str | None = None
     retries: int = 0
     round_count: int = 0
+    kbf: dict | None = None  # 指纹验证的统计结果，供模型归因复用
     metrics: dict = field(default_factory=dict)
     detail_rows: list = field(default_factory=list)  # 专项明细表（如并发阶梯各档结果），报告中渲染为表格
     verdict: str = ""
@@ -61,7 +54,7 @@ def resolve_kind(ctx, case: Case) -> tuple[str, str]:
     if case.rule:
         supported = model_rule(ctx.family, case.rule)
         if supported is False:
-            return NEGATIVE, f"按 {ctx.family} 规则，「{case.title}」应在流开始前返回 HTTP 4xx"
+            return NEGATIVE, f"按 {ctx.family} 规则，「{case.title}」应返回 HTTP 4xx"
         if supported is None:
             return (
                 PROBE,
@@ -73,7 +66,7 @@ def resolve_kind(ctx, case: Case) -> tuple[str, str]:
         )
     if case.kind == NEGATIVE:
         code = expect_status(case) or "4xx"
-        text = f"在流开始前拒绝「{case.title}」，返回 HTTP {code}"
+        text = f"应拒绝「{case.title}」，返回 HTTP {code}"
         if case.lenient:
             text += "（若接受，记录为偏差）"
     elif text.startswith("200"):
@@ -130,7 +123,7 @@ def common_checks(ctx, r: RunResult) -> list:
         issues.append(("fail", "缺少 content 数组"))
     sr = b.get("stop_reason")
     if sr is None:
-        issues.append(("warn", "组装完成的响应没有 stop_reason"))
+        issues.append(("warn", "响应没有 stop_reason"))
     elif sr not in STOP_REASONS:
         issues.append(("warn", f"stop_reason={sr!r} 不在官方取值范围内"))
     elif sr == "refusal":
@@ -210,7 +203,7 @@ def judge(ctx, r: RunResult):
             if want and code != want:
                 r.issues.append(("warn", f"状态码 {code}，官方为 {want}"))
         elif r.stream_error:
-            r.issues.append(("fail", f"预期流开始前返回 HTTP 4xx，实际 HTTP {code}，{r.stream_error}"))
+            r.issues.append(("fail", f"预期返回 HTTP 4xx，实际 HTTP {code}，{r.stream_error}"))
         elif c.rule:
             r.issues.append(
                 (
@@ -247,7 +240,7 @@ def judge(ctx, r: RunResult):
                     r.issues.append(("fail", f"校验异常 {type(e).__name__}: {e}"))
             if r.stream_error:
                 r.issues.append(("fail", r.stream_error))
-            elif c.response_obj and ctx.protocol == "anthropic":
+            elif r.stream and c.response_obj and ctx.protocol == "anthropic":
                 r.issues += stream_checks(r)
             if not isinstance(r.body, dict):
                 r.issues.append(("fail", "无法解析响应对象"))

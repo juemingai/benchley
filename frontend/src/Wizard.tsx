@@ -14,20 +14,20 @@ import {
   Plus,
   SlidersHorizontal,
   X,
-  Info,
 } from 'lucide-react'
 import claude from '@lobehub/icons-static-svg/icons/claude-color.svg'
 import gpt from '@lobehub/icons-static-svg/icons/openai.svg'
 import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg'
 import { Button, ErrorNotice, History } from './ui'
-import { api, protocols, authTypes, type Config } from './api'
+import { TestOptions } from './TestOptions'
+import { api, protocols, authTypes, type Config, type RunOptions, type Section } from './api'
 
 const families = [
   { title: 'Claude', by: 'Anthropic', icon: claude },
   { title: 'ChatGPT', by: 'OpenAI', icon: gpt },
   { title: 'Gemini', by: 'Google', icon: gemini },
 ]
-const steps = ['模型系列', '配置提供商', '选择模型']
+const steps = ['模型系列', '配置提供商', '选择模型', '选择测试项目']
 const initial: Config & { api_key: string } = {
   provider: '',
   website: '',
@@ -37,7 +37,12 @@ const initial: Config & { api_key: string } = {
   auth: 'bearer',
   effort: 'auto',
 }
-type Listing = { models: string[]; applicable: number; total: number }
+type Listing = { models: string[]; sections: Section[] }
+const defaults = (sections: Section[]): RunOptions => ({
+  sections: sections.filter((s) => s.default && s.applicable).map((s) => s.name),
+  stream: false,
+  repeat: 1,
+})
 function Stepper({ step }: { step: number }) {
   return (
     <ol className="stepper" aria-label="创建步骤">
@@ -48,7 +53,7 @@ function Stepper({ step }: { step: number }) {
           aria-current={i === step ? 'step' : undefined}
         >
           <b>{i < step ? <Check size={14} strokeWidth={2.5} /> : i + 1}</b>
-          {name}
+          <span>{name}</span>
         </li>
       ))}
     </ol>
@@ -64,6 +69,7 @@ export default function Wizard() {
   const [error, setError] = useState('')
   const [listing, setListing] = useState<Listing>()
   const [selected, setSelected] = useState<string[]>([])
+  const [options, setOptions] = useState<RunOptions>()
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [advanced, setAdvanced] = useState(false)
@@ -89,6 +95,7 @@ export default function Wizard() {
     setToken('')
     setSelected([])
     setListing(undefined)
+    setOptions(undefined)
     setError('')
     setQuery('')
   }
@@ -109,6 +116,10 @@ export default function Wizard() {
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (busy) return
+    if (step === 2) {
+      goto(3)
+      return
+    }
     const names = headers.map((h) => h.name.trim().toLowerCase())
     if (new Set(names).size !== names.length) {
       setError('自定义请求头名称不能重复')
@@ -131,10 +142,16 @@ export default function Wizard() {
           return
         }
         setListing(result)
+        setOptions(options ?? defaults(result.sections))
         setSelected(selected.filter((m) => result.models.includes(m)))
         goto(2)
       } else {
-        const task = await api<{ id: string }>('tasks', { config: settings, token, models: selected })
+        const task = await api<{ id: string }>('tasks', {
+          config: settings,
+          token,
+          models: selected,
+          ...options,
+        })
         setConfig(initial)
         setHeaders([])
         location.hash = 'task/' + task.id
@@ -184,7 +201,7 @@ export default function Wizard() {
             <div className="next-row">
               <div className="stream-label">
                 <i />
-                流式评测
+                支持同步与流式
               </div>
               <Button onClick={() => goto(1)}>
                 下一步
@@ -198,7 +215,7 @@ export default function Wizard() {
         <form className="panel stage" onSubmit={submit} autoComplete="off">
           <div className="sectionhead">
             <h2 id="step-title" tabIndex={-1}>
-              {step === 1 ? '配置提供商' : '选择测试模型'}
+              {['', '配置提供商', '选择测试模型', '选择测试项目'][step]}
             </h2>
             <span className="family-name">
               <img width="20" height="20" src={claude} alt="" />
@@ -367,7 +384,7 @@ export default function Wizard() {
                   </div>
                 )}
               </>
-            ) : (
+            ) : step === 2 ? (
               listing && (
                 <>
                   <p className="caption">
@@ -408,19 +425,19 @@ export default function Wizard() {
                       </label>
                     ))}
                   </div>
-                  <div className="cost">
-                    <Info size={18} />
-                    <div>
-                      每个模型适用 {listing.applicable} / {listing.total}{' '}
-                      条用例，部分用例会多次请求。最多可选 20 个模型。
-                      <p>
-                        含 10、20 路并发测试
-                        {config.protocol === 'anthropic' ? '和约 6 分钟的缓存等待' : ''}
-                        。请确认账户额度和限流，开始后将产生 API 费用。
-                      </p>
-                    </div>
-                  </div>
+                  <p className="caption">最多可选 20 个模型，按顺序依次测试。</p>
                 </>
+              )
+            ) : (
+              listing &&
+              options && (
+                <TestOptions
+                  sections={listing.sections}
+                  value={options}
+                  models={selected.length}
+                  onChange={setOptions}
+                  onReset={() => setOptions(defaults(listing.sections))}
+                />
               )
             )}
             {error && <ErrorNotice error={error} />}
@@ -429,27 +446,36 @@ export default function Wizard() {
                 <ArrowLeft size={16} />
                 上一步
               </Button>
-              <Button type="submit" disabled={busy || (step === 2 && !selected.length)}>
+              <Button
+                type="submit"
+                disabled={
+                  busy || (step === 2 && !selected.length) || (step === 3 && !options?.sections.length)
+                }
+              >
                 {busy ? (
                   <LoaderCircle size={16} className="animate-spin" />
-                ) : step === 2 ? (
+                ) : step === 3 ? (
                   <Play size={16} />
+                ) : step === 2 ? (
+                  <ArrowRight size={16} />
                 ) : token ? (
                   <ListFilter size={16} />
                 ) : (
                   <Plug size={16} />
                 )}
-                {step === 2
+                {step === 3
                   ? busy
                     ? '正在创建…'
                     : '开始测试'
-                  : token
-                    ? busy
-                      ? '正在获取…'
-                      : '获取模型列表'
-                    : busy
-                      ? '正在连接…'
-                      : '测试连接'}
+                  : step === 2
+                    ? '下一步'
+                    : token
+                      ? busy
+                        ? '正在获取…'
+                        : '获取模型列表'
+                      : busy
+                        ? '正在连接…'
+                        : '测试连接'}
               </Button>
             </div>
           </fieldset>

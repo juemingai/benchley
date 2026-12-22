@@ -8,7 +8,8 @@ import httpx
 import pytest
 
 from backend import engine
-from tests.mock_provider import STREAMS
+from backend.engine.sections import DEFAULT_SECTIONS, PARAM, REPEAT_KEYS, SECTIONS
+from tests.mock_provider import STREAMS, complete
 
 MODEL = "claude-sonnet-4-6"
 CONFIG = {
@@ -18,6 +19,7 @@ CONFIG = {
     "protocol": "anthropic",
     "headers": {},
     "effort": "auto",
+    "stream": True,
 }
 
 
@@ -32,7 +34,15 @@ def stream(path, text="索引 灰度 traffic regression", *, cut=False):
     return httpx.Response(200, content="".join(lines).encode(), headers={"Content-Type": "text/event-stream"})
 
 
-def run(monkeypatch, keys, handle, protocol="anthropic", stop=None):
+def reply(request, text="索引 灰度 traffic regression"):
+    """按请求中的 stream 返回 SSE 或完整 JSON。"""
+    path = request.url.path
+    if json.loads(request.content).get("stream") is True:
+        return stream(path, text)
+    return httpx.Response(200, json=complete(path, MODEL, text, "test-id"))
+
+
+def run(monkeypatch, keys, handle, protocol="anthropic", stop=None, **options):
     cases = [c for c in engine.CASES if c.key in keys]
     assert len(cases) == len(keys)
     monkeypatch.setattr(engine, "CASES", cases)
@@ -48,7 +58,9 @@ def run(monkeypatch, keys, handle, protocol="anthropic", stop=None):
         json.dumps(result, allow_nan=False)
         results[key] = result
 
-    engine.evaluate(dict(CONFIG, protocol=protocol), MODEL, started.append, finish, stop or (lambda: False))
+    engine.evaluate(
+        dict(CONFIG, protocol=protocol, **options), MODEL, started.append, finish, stop or (lambda: False)
+    )
     assert Counter(started) == Counter(results.keys())
     if stop is None:
         assert set(results) == set(keys)
@@ -63,15 +75,22 @@ def test_unrecognized_model_records_probe_without_scoring(monkeypatch):
 
 
 def test_catalog():
-    assert len(engine.CASES) == 176
+    assert len(engine.CASES) == 183
     native = engine.catalog("anthropic")
-    assert len(native) == len({c["id"] for c in native}) == len({c["key"] for c in native}) == 175
+    assert len(native) == len({c["id"] for c in native}) == len({c["key"] for c in native}) == 182
     assert all(c["applicable"] and c["key"] != "context_oversized" for c in native)
-    assert len({c["dimension"] for c in native}) == 5
-    for protocol in ["chat", "responses"]:
+    counts = Counter(c["dimension"] for c in native)
+    assert set(counts) == set(SECTIONS)
+    assert counts[PARAM] == 137 and sum(counts[name] for name in DEFAULT_SECTIONS) == 45
+    assert {c["key"] for c in engine.catalog("anthropic", [PARAM])} == {
+        c["key"] for c in native if c["dimension"] == PARAM
+    }
+    assert REPEAT_KEYS <= {c["key"] for c in engine.catalog("anthropic", DEFAULT_SECTIONS)}
+    for protocol, applicable in {"chat": 78, "responses": 79}.items():
         rows = engine.catalog(protocol)
         assert [c["id"] for c in rows] == [c["id"] for c in native]
         by_key = {c["key"]: c["applicable"] for c in rows}
+        assert sum(by_key.values()) == applicable
         assert by_key["basic_string"] and not by_key["cache_5m"]
 
 
@@ -138,8 +157,7 @@ def test_all_rounds_and_latency(monkeypatch):
     def handle(req):
         if req.method == "GET":
             return httpx.Response(200, json={"data": [{"id": MODEL}]})
-        assert json.loads(req.content)["stream"] is True
-        return stream(req.url.path)
+        return reply(req)
 
     results = run(monkeypatch, {"perf_latency", "perf_concurrency", "cache_5m"}, handle)
     conc = results["perf_concurrency"]
@@ -147,8 +165,9 @@ def test_all_rounds_and_latency(monkeypatch):
     assert [a["round"] for a in conc["attempts"]] == list(range(1, 31))
     assert conc["input_tokens"] == 30 * 21
     latency = results["perf_latency"]
-    assert len(latency["attempts"]) == 10
+    assert len(latency["attempts"]) == 15
     assert sum(a["stream"] for a in latency["attempts"]) == 5
+    assert sum(a["generation"] for a in latency["attempts"]) == 10
     cache = results["cache_5m"]
     assert len(cache["attempts"]) == 21
     assert len(cache["attempts"][0]["request"]["body"]["system"][0]["text"]) > 4000
@@ -248,26 +267,39 @@ def test_dependent_tool_roundtrip(monkeypatch):
     assert [r["status"] for r in results.values()] == ["passed", "passed"]
 
 
+@pytest.mark.parametrize("streaming", [True, False])
 @pytest.mark.parametrize("protocol", ["anthropic", "chat", "responses"])
-def test_whole_suite_uses_streams_except_auxiliary_and_invalid_requests(monkeypatch, protocol):
+def test_whole_suite_follows_response_mode(monkeypatch, protocol, streaming):
     # 固定回复故意不会答对所有题。检查每个用例可独立执行，所有请求都可追溯。
     def handle(req):
         if req.method == "GET":
             return httpx.Response(200, json={"data": [{"id": MODEL}]})
         if req.url.path.endswith("count_tokens"):
             return httpx.Response(200, json={"input_tokens": 21})
-        return stream(req.url.path)
+        if req.content == b"{not valid json":
+            return httpx.Response(400, json={"type": "error"})
+        return reply(req)
 
     monkeypatch.setattr(engine._Context, "wait", lambda self, seconds: None)
     keys = {item["key"] for item in engine.catalog(protocol)}
-    results = run(monkeypatch, keys, handle, protocol)
+    results = run(monkeypatch, keys, handle, protocol, stream=streaming)
+    always = {c.key for c in engine.CASES if isinstance(c.body, dict) and c.body.get("stream") is True}
     for key, result in results.items():
         assert result["status"] != "error", (key, result["note"])
         for a in result["attempts"]:
-            if key in {"invalid_json_body", "stream_wrong_type"}:
+            # 延迟、安全基线和结构校验同时使用两种方式，与任务设置无关。
+            if key in {
+                "invalid_json_body",
+                "stream_wrong_type",
+                "perf_latency",
+                "safety_baseline",
+                "stream_schema",
+                "message_schema",
+            }:
                 continue
             if a["request"]["path"] in STREAMS:
-                assert a["stream"] and a["request"]["body"]["stream"] is True, key
+                expected = streaming or key in always
+                assert a["stream"] is expected and a["request"]["body"]["stream"] is expected, key
 
 
 def test_expectations_are_readable_and_model_specific():
