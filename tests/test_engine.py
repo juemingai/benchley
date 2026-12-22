@@ -316,3 +316,20 @@ def test_expectations_are_readable_and_model_specific():
     assert "HTTP 200" in resolve_kind(model, by_key["temperature_0"])[1]
     assert "HTTP 4xx" in resolve_kind(model, by_key["effort_xhigh"])[1]
     assert "探测" in resolve_kind(SimpleNamespace(family=None), by_key["effort_xhigh"])[1]
+
+
+def test_cache_wait_overlaps_other_cases():
+    suite = engine._suite(DEFAULT_SECTIONS)
+    first, dependent, exclusive = engine._phases(suite)
+    assert first[0].key == "cache_ttl_seed"
+    assert [c.key for c in exclusive] == [
+        "perf_latency",
+        "perf_concurrency",
+        "multi_channel",
+        "cache_1h_ttl",
+        "sig_source",
+        "subscription_check",
+        "stream_schema",
+        "message_schema",
+    ]
+    assert sorted(c.key for c in [*first, *dependent, *exclusive]) == sorted(c.key for c in suite)

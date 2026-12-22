@@ -40,6 +40,17 @@ def _suite(sections=None):
     ]
 
 
+def _phases(suite):
+    """返回并发、依赖和独占三个阶段的用例。1h 缓存验证需等待约 6 分钟，等待时间尽量与其他用例重叠。"""
+    first = [c for c in suite if not c.after and not c.exclusive]
+    first.sort(key=lambda c: c.key != "cache_ttl_seed")  # 最先写入缓存，尽早开始计时
+    dependent = [c for c in suite if c.after and not c.exclusive]
+    # 会发请求的独占用例先跑，再读取 1h 缓存，最后执行汇总全部响应的用例。
+    rank = {"cache_1h_ttl": 1, "sig_source": 2, "subscription_check": 2, "stream_schema": 2, "message_schema": 2}
+    exclusive = sorted((c for c in suite if c.exclusive), key=lambda c: rank.get(c.key, 0))
+    return first, dependent, exclusive
+
+
 def catalog(protocol: str, sections=None) -> list[dict]:
     return [
         {
@@ -385,11 +396,8 @@ def evaluate(
                         logging.error("无法保存用例 %s 的错误摘要", case.key)
                 results[case.key] = dependency
 
+        first, dependent, exclusive = _phases(suite)
         with ThreadPoolExecutor(max_workers=4, thread_name_prefix="benchley-case") as pool:
-            list(pool.map(run, (c for c in suite if not c.after and not c.exclusive)))
-        for c in suite:
-            if c.after and not c.exclusive:
-                run(c)
-        for c in suite:
-            if c.exclusive:
-                run(c)
+            list(pool.map(run, first))
+        for c in [*dependent, *exclusive]:
+            run(c)
