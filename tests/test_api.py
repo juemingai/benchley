@@ -350,7 +350,7 @@ def test_task_options(config, monkeypatch):
         # 不传选项时采用七大板块、同步、1 轮。
         assert client.post("/api/tasks", json=payload).status_code == 201
         assert started["options"] == dict(sections=list(DEFAULT_SECTIONS), stream=False, repeat=1)
-        assert len(started["specs"]) == 45
+        assert len(started["specs"]) == 44
 
 
 def test_inapplicable_sections_are_rejected(config):

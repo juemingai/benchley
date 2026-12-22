@@ -292,7 +292,7 @@ def _run_round(ctx, r):
     if r.case.custom and r.case.key not in _TOLERANT:
         # 多轮专项会自行统计业务指标，任何一轮断流都不能据此误判为成功。
         for a in attempts:
-            # token_audit 的计数接口不可用时只标记跳过，不误报模型生成失败。
+            # 模型列表等辅助接口不可用时，不误报模型生成失败。
             if not a["generation"]:
                 continue
             problem = a["stream_error"] or a["error"]

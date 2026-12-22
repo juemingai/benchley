@@ -75,13 +75,13 @@ def test_unrecognized_model_records_probe_without_scoring(monkeypatch):
 
 
 def test_catalog():
-    assert len(engine.CASES) == 183
+    assert len(engine.CASES) == 182
     native = engine.catalog("anthropic")
-    assert len(native) == len({c["id"] for c in native}) == len({c["key"] for c in native}) == 182
+    assert len(native) == len({c["id"] for c in native}) == len({c["key"] for c in native}) == 181
     assert all(c["applicable"] and c["key"] != "context_oversized" for c in native)
     counts = Counter(c["dimension"] for c in native)
     assert set(counts) == set(SECTIONS)
-    assert counts[PARAM] == 137 and sum(counts[name] for name in DEFAULT_SECTIONS) == 45
+    assert counts[PARAM] == 137 and sum(counts[name] for name in DEFAULT_SECTIONS) == 44
     assert {c["key"] for c in engine.catalog("anthropic", [PARAM])} == {
         c["key"] for c in native if c["dimension"] == PARAM
     }

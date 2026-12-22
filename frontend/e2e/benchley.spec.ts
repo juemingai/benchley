@@ -95,7 +95,7 @@ test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ pa
   await expect(page.getByText(/检查平台是否支持、是否真正生效/)).toBeVisible()
   await expect(page.getByRole('radio', { name: /^同步/ })).toBeChecked()
   await expect(page.getByRole('radio', { name: /^1 轮/ })).toBeChecked()
-  await expect(page.getByText('每个模型运行 45 条用例')).toBeVisible()
+  await expect(page.getByText('每个模型运行 44 条用例')).toBeVisible()
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   )
@@ -103,7 +103,7 @@ test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ pa
 
   await page.getByRole('button', { name: '全选' }).click()
   await expect(align).toBeChecked()
-  await expect(page.getByText('每个模型运行 182 条用例')).toBeVisible()
+  await expect(page.getByText('每个模型运行 181 条用例')).toBeVisible()
   for (const box of await page.getByRole('checkbox').all()) await box.uncheck()
   await expect(start).toBeDisabled()
   await page.getByRole('button', { name: '恢复默认' }).click()
@@ -124,7 +124,7 @@ test('默认同步运行七大板块', async ({ page }) => {
   await page.getByRole('button', { name: '下一步' }).click()
   await page.getByRole('button', { name: '开始测试' }).click()
   const progress = page.getByRole('progressbar', { name: '整体评测进度' })
-  await expect(progress).toHaveAttribute('max', '45')
+  await expect(progress).toHaveAttribute('max', '44')
   await expect(progress).toHaveJSProperty('position', 1, { timeout: 40_000 })
 
   await page.getByText('测试配置').click()
@@ -142,11 +142,11 @@ test('默认同步运行七大板块', async ({ page }) => {
 })
 
 for (const scenario of [
-  { protocol: 'anthropic', total: 182, models: [normal], path: '/v1/messages', raw: 'message_stop' },
-  { protocol: 'chat', total: 163, models: [normal, cut], path: '/v1/chat/completions', raw: '[DONE]' },
+  { protocol: 'anthropic', total: 181, models: [normal], path: '/v1/messages', raw: 'message_stop' },
+  { protocol: 'chat', total: 162, models: [normal, cut], path: '/v1/chat/completions', raw: '[DONE]' },
   {
     protocol: 'responses',
-    total: 163,
+    total: 162,
     models: [normal, nonStream],
     path: '/v1/responses',
     raw: 'response.completed',

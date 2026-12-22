@@ -37,7 +37,7 @@ _COMMON = frozenset(
 # 这些用例自行控制参数，任务级推理等级会改变测试条件或耗尽输出预算。
 _FIXED_EFFORT = frozenset(
     """
-    channel_fingerprint token_audit cache_prewarm
+    channel_fingerprint cache_prewarm
     knowledge_cutoff llm_fingerprint model_attribution safety_baseline random_number
 """.split()
 )
