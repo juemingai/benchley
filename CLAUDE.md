@@ -39,7 +39,7 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 - `REPEAT_KEYS` 中的用例按 `repeat` 连跑，至少 90% 的轮次通过才算通过。
 - `kind` 取 positive、negative 或 probe。设置了 `rule=` 的用例按 `MODEL_RULES` 和 `detect_family(model)` 动态决定类型，无法识别型号时作为 probe，不计分。
 - 单轮用例通过 `body` 和 `check` 构造请求并判分，由 `checks.judge` 处理。多轮或专项用例（缓存、并发、渠道真伪等）使用 `custom(ctx, r)`，通过 `ctx.record_round` 记录每轮，并自行写入 `r.issues`。
-- `protocols._COMMON` 和 `_EXTRA` 列出 OpenAI Chat 和 Responses 协议的适用用例，其余用例标为 `NA`，不发请求。新增用例时需同步判断这里是否适用，并更新 `tests/test_engine.py::test_catalog` 中的总数（目前 182 条，排除带 `huge` 标签的 1 条）。
+- `protocols._COMMON` 和 `_EXTRA` 列出 OpenAI Chat 和 Responses 协议的适用用例，其余用例标为 `NA`，不发请求。新增用例时需同步判断这里是否适用，并更新 `tests/test_engine.py::test_catalog` 中的总数（目前 181 条，排除带 `huge` 标签的 1 条）。
 - `engine._record` 把细分判定映射为对外状态：passed、failed、error、skipped 或 na。`reference=True` 和未识别型号的用例显示为 skipped。
 
 ### 存储与进度推送

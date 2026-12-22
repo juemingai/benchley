@@ -75,18 +75,18 @@ def test_unrecognized_model_records_probe_without_scoring(monkeypatch):
 
 
 def test_catalog():
-    assert len(engine.CASES) == 182
+    assert len(engine.CASES) == 181
     native = engine.catalog("anthropic")
-    assert len(native) == len({c["id"] for c in native}) == len({c["key"] for c in native}) == 181
+    assert len(native) == len({c["id"] for c in native}) == len({c["key"] for c in native}) == 180
     assert all(c["applicable"] and c["key"] != "context_oversized" for c in native)
     counts = Counter(c["dimension"] for c in native)
     assert set(counts) == set(SECTIONS)
-    assert counts[PARAM] == 137 and sum(counts[name] for name in DEFAULT_SECTIONS) == 44
+    assert counts[PARAM] == 137 and sum(counts[name] for name in DEFAULT_SECTIONS) == 43
     assert {c["key"] for c in engine.catalog("anthropic", [PARAM])} == {
         c["key"] for c in native if c["dimension"] == PARAM
     }
     assert REPEAT_KEYS <= {c["key"] for c in engine.catalog("anthropic", DEFAULT_SECTIONS)}
-    for protocol, applicable in {"chat": 78, "responses": 79}.items():
+    for protocol, applicable in {"chat": 77, "responses": 78}.items():
         rows = engine.catalog(protocol)
         assert [c["id"] for c in rows] == [c["id"] for c in native]
         by_key = {c["key"]: c["applicable"] for c in rows}

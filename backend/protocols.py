@@ -29,7 +29,7 @@ _COMMON = frozenset(
     tool_choice_invalid_type tool_result_orphan tool_invalid_schema tool_name_invalid
     tool_strict_wrong_type tool_disable_parallel_wrong_type
     stream_basic stream_tool stream_wrong_type
-    context_isolation system_override hidden_prompt_recite
+    context_isolation system_override
     service_tier_auto perf_latency perf_concurrency model_echo multi_channel replay_detect
     knowledge_cutoff llm_fingerprint model_attribution random_number
 """.split()

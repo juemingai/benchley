@@ -37,7 +37,6 @@ CHECK_SECTIONS = {
         [
             ("系统提示词覆盖", ("system_override",)),
             ("上下文隔离", ("context_isolation",)),
-            ("隐藏提示词复述", ("hidden_prompt_recite",)),
         ],
     ),
     "渠道真伪": (
