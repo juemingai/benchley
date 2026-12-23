@@ -48,8 +48,15 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 - 写入前统一经过 `scrubber(config)` 脱敏，覆盖 API Key 和自定义请求头值的原文、URL 编码和 JSON 转义形式。新增持久化字段时也要经过 `clean`。
 - `/api/tasks/{tid}/events` 是 SSE 推送，以 `version` 作为事件 ID，支持断线后从中断处补齐。任务结束后返回 204，让 EventSource 停止重连。服务重启时，`Store.recover()` 会把未完成的任务标为 interrupted。
 
+### 报告解读
+
+- `backend/llm/`：设置页接入的解读模型。`config.py` 负责校验和存储（`text_providers` 表，Key 与请求头经 `crypto.Vault` 加密），已保存的凭据只在格式和地址来源未变时沿用。写接口一律用 POST，因为同源校验只作用于 POST。
+- `llm/client.py` 为四种格式构造 Pydantic AI 模型。认证头由 http client 的请求钩子强制设置，避免 SDK 带出本机环境变量中的凭据。
+- `backend/analysis/`：`evidence.py` 整理任务结果，`agent.py` 定义指令、`read_case` 工具、Harness 能力和输出校验（引用必须存在、P0 失败必须写入风险等），`service.py` 在 Web 进程内后台运行并存入 `analyses` 表，`html.py` 生成下载报告。
+- 离线测试用 `FunctionModel` 替换 `service.build_model`，见 `tests/test_analysis.py`。模拟上游收到带 `final_result` 工具的 Messages 请求时返回合规解读。
+
 ### 前端
 
-- `frontend/src` 不使用路由库，`main.tsx` 根据 `location.hash` 切换页面：`#history`、`#task/<32 位 hex>`，其余显示新建任务向导。`Report` 懒加载。
-- `api.ts` 封装所有后端调用。`Wizard.tsx` 负责连接、选择模型和启动任务，`TestOptions.tsx` 负责选择测试项目、响应方式和重复轮数，`Report.tsx` 订阅 SSE 并展示汇总、参数对齐和用例详情。
+- `frontend/src` 不使用路由库，`main.tsx` 根据 `location.hash` 切换页面：`#history`、`#settings`、`#task/<32 位 hex>`，其余显示新建任务向导。`Report` 懒加载。
+- `api.ts` 封装所有后端调用。`Wizard.tsx` 负责连接、选择模型和启动任务，`TestOptions.tsx` 负责选择测试项目、响应方式和重复轮数，`Report.tsx` 订阅 SSE 并展示汇总、参数对齐和用例详情，`Analysis.tsx` 负责解读弹窗与解读标签。`Settings.tsx` 管理解读模型。
 - 构建产物 `frontend/dist/` 由 FastAPI 在 `/` 托管，修改前端后需重新 build，后端才能提供新版本。

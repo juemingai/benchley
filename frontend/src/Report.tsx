@@ -14,6 +14,7 @@ import {
   type Snapshot,
   type Result,
 } from './api'
+import AnalysisPanel, { Prompt, useAnalysis } from './Analysis'
 import { Button, ErrorNotice, Status, StatusFilter, labels, Busy } from './ui'
 
 function useTask(id: string) {
@@ -401,6 +402,8 @@ export default function Report({ id }: { id: string }) {
   const [tab, switchTab] = useState(0)
   const [stopping, setStopping] = useState(false)
   const [failure, setFailure] = useState('')
+  const [cited, openCited] = useState<Row>()
+  const analysis = useAnalysis(id)
   async function stop() {
     if (!confirm('停止评测？已经完成的用例会保留，未完成的用例将中断。')) return
     setStopping(true)
@@ -501,7 +504,7 @@ export default function Report({ id }: { id: string }) {
       </div>
       <div className="panel results">
         <div className="tabs">
-          {['测试明细', '测试汇总', '参数对齐'].map((text, i) => (
+          {['测试明细', '测试汇总', '参数对齐', '报告解读'].map((text, i) => (
             <button key={text} aria-pressed={i === tab} onClick={() => switchTab(i)}>
               {text}
             </button>
@@ -509,10 +512,27 @@ export default function Report({ id }: { id: string }) {
         </div>
         {tab === 1 ? (
           <Summary rows={rows} />
+        ) : tab === 3 ? (
+          <AnalysisPanel
+            id={id}
+            taskStatus={status}
+            analysis={analysis}
+            open={(m, seq) => openCited(task.cases.find((c) => c.model === m && c.seq === seq))}
+          />
         ) : (
           <Cases key={model + '-' + tab} id={id} rows={rows} align={tab === 2} />
         )}
       </div>
+      {cited && <Detail id={id} row={cited} close={() => openCited(undefined)} />}
+      {status === 'completed' && analysis.data?.status === 'none' && (
+        <Prompt
+          id={id}
+          generate={() => {
+            switchTab(3)
+            void analysis.generate()
+          }}
+        />
+      )}
     </section>
   )
 }

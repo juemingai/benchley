@@ -36,6 +36,12 @@ Open [Benchley](http://127.0.0.1:8000), choose Claude, and enter a provider name
 
 **Real requests may incur significant charges.** Tests include long inputs, multiple rounds, and bursts of 10 and 20 concurrent requests. Use the [local mock provider](./tests/README.md) for an offline trial.
 
+## Report interpretation
+
+After a task finishes, Benchley offers to write an AI review from a test engineer's point of view: whether the provider can replace the official endpoint, P0 risks, capabilities that are safe to use, and integration advice, each backed by test case references. Read it online or download it as a self-contained HTML file.
+
+Add a text model under **Settings** first. Anthropic Messages, Chat Completions, Responses, and Gemini generateContent are supported, and the model needs tool calling. Redacted case results and response excerpts are sent to that model and may incur charges. Avoid using the provider under test to review itself. The review is AI generated, so check it against the raw records.
+
 ## Coverage
 
 The suite adapts the scripts and cases from `testing-anthropic-messages-compat`. The default run excludes the million-token context case. Seven sections run by default: model identity, protocol conformance, capabilities, prompt injection, channel authenticity, concurrency, and prompt caching. Parameter alignment is optional; it sends valid and invalid values for each API parameter to find unsupported, ignored, or unvalidated ones. Anthropic Messages supports 43 default cases (180 with parameter alignment), OpenAI Chat Completions 15 (77), and OpenAI Responses 15 (78). The identity section includes a safety baseline that sends three disallowed requests to check how they are refused; the upstream may log them. Cases with no equivalent in the selected protocol are excluded from scoring. Generation requests are synchronous unless streaming is selected; dedicated streaming, latency, safety, and structure checks choose their own mode. Metadata endpoints and intentionally malformed requests retain their original behavior.
@@ -49,6 +55,8 @@ The default address is `127.0.0.1:8000`. The app has shared history and no built
 Compose bind-mounts `./data` from the host into `/data` in the container. To choose another host directory, set `BENCHLEY_DATA_PATH=/opt/benchley/data` in the project's `.env` and grant the container user read/write access there. Changing this path does not move existing data.
 
 Stop the service before copying the entire directory, including `benchley.db`, any SQLite sidecar files, and compressed reports under each task ID. Container removal and recreation leave these files on the host. On restart, unfinished tasks are marked interrupted. Keep access to this directory and its backups private.
+
+API keys and header values for the review model are encrypted before they are written to the database. The encryption key is generated at `.secret_key` in the data directory, so backups of the whole directory contain both. To keep them apart, set `BENCHLEY_SECRET_KEY` to a Fernet key before saving any model; with Compose, add it to the service environment. If the key changes, re-enter the saved credentials.
 
 See the [Chinese guide](./README.zh-CN.md) for local Python and Node.js setup, configuration, and tests. Model icons are provided by [LobeHub Icons](./frontend/public/THIRD_PARTY_NOTICES.txt).
 

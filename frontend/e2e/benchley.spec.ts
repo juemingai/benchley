@@ -1,10 +1,15 @@
 import { expect, test, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 
 const upstream = 'http://127.0.0.1:18889'
 const key = 'benchley-demo'
 const normal = 'claude-sonnet-4-6'
 const cut = 'claude-test-cut'
 const nonStream = 'claude-test-json'
+
+// 任务完成时的解读提醒会遮挡页面，与解读无关的用例直接关闭。
+const dismissPrompt = (page: Page) =>
+  page.addLocatorHandler(page.getByRole('button', { name: '暂不生成' }), (button) => button.click())
 
 async function configure(page: Page, provider: string) {
   await page.goto('/')
@@ -117,6 +122,7 @@ test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ pa
 })
 
 test('默认同步运行七大板块', async ({ page }) => {
+  await dismissPrompt(page)
   await configure(page, '默认同步')
   await page.getByRole('button', { name: '测试连接' }).click()
   await page.getByRole('button', { name: '获取模型列表' }).click()
@@ -154,6 +160,7 @@ for (const scenario of [
 ]) {
   test(scenario.protocol + ' 流式评测、脱敏详情与历史报告', async ({ page }) => {
     const provider = '模拟服务商 ' + scenario.protocol
+    await dismissPrompt(page)
     await configure(page, provider)
     await page.getByLabel('上游格式').selectOption(scenario.protocol)
     if (scenario.protocol === 'chat') await page.getByLabel('认证字段').selectOption('x-api-key')
@@ -278,4 +285,71 @@ test('详情区分截断预览与仅保留摘要的重试', async ({ page }, tes
   await expect(drawer).toContainText('上游响应')
   await page.setViewportSize({ width: 1280, height: 900 })
   await drawer.screenshot({ path: testInfo.outputPath('preview.png') })
+})
+
+test('接入解读模型，任务完成后生成、查看并下载解读报告', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/')
+  await page.getByRole('navigation').getByRole('link', { name: '设置' }).click()
+  await expect(page.getByText('还没有接入任何模型')).toBeVisible()
+  await page.getByRole('button', { name: '添加供应商' }).click()
+  await page.getByLabel('提供商名称').fill('解读服务')
+  await page.getByLabel('接口地址').fill(upstream)
+  await page.getByLabel('API Key').fill(key)
+  await page.getByRole('button', { name: '测试连接' }).click()
+  await expect(page.getByText('连接成功')).toBeVisible()
+  await page.getByRole('button', { name: '从接口拉取' }).click()
+  const picker = page.getByRole('dialog')
+  await picker.getByRole('checkbox', { name: normal }).check()
+  await picker.getByRole('button', { name: '添加所选' }).click()
+  await page.getByRole('group', { name: '模型 1' }).getByLabel('high', { exact: true }).check()
+  await page.screenshot({ path: testInfo.outputPath('form.png'), fullPage: true })
+  await page.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByLabel('报告解读模型')).toBeVisible()
+  await expect(page.getByLabel('推理等级')).toHaveValue('')
+  await page.screenshot({ path: testInfo.outputPath('settings.png'), fullPage: true })
+  await page.getByRole('button', { name: '编辑' }).click()
+  await expect(page.getByLabel('API Key')).toHaveValue('')
+  await page.getByRole('button', { name: '取消' }).click()
+
+  await configure(page, '解读任务')
+  await page.getByRole('button', { name: '测试连接' }).click()
+  await page.getByRole('button', { name: '获取模型列表' }).click()
+  await page.getByRole('checkbox', { name: normal }).check()
+  await page.getByRole('button', { name: '下一步' }).click()
+  for (const box of await page.getByRole('checkbox').all()) await box.uncheck()
+  await page.getByRole('checkbox', { name: /协议一致性/ }).check()
+  await page.getByRole('button', { name: '开始测试' }).click()
+  const prompt = page.getByRole('dialog', { name: '测试已完成，是否生成解读报告？' })
+  await expect(prompt).toBeVisible({ timeout: 40_000 })
+  await page.screenshot({ path: testInfo.outputPath('prompt.png') })
+  await prompt.getByRole('button', { name: '生成解读报告' }).click()
+  await expect(page.getByText('模拟结论：可在限定范围内接入。')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: '接入建议' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('analysis.png'), fullPage: true })
+
+  await page.locator('.ref').first().click()
+  await expect(page.getByRole('dialog').getByText('请求记录')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  const downloading = page.waitForEvent('download')
+  await page.getByRole('link', { name: '下载 HTML 报告' }).click()
+  const file = testInfo.outputPath('report.html')
+  await (await downloading).saveAs(file)
+  const html = readFileSync(file, 'utf8')
+  expect(html).toContain('模拟结论')
+  expect(html).not.toContain(key)
+
+  await page.setViewportSize({ width: 375, height: 812 })
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  await expect.poll(overflow).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('mobile.png'), fullPage: true })
+  await page.goto('/#settings')
+  await expect(page.getByLabel('报告解读模型')).toBeVisible()
+  await expect.poll(overflow).toBe(0)
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await page.goto('file://' + file)
+  await expect(page.getByRole('heading', { name: '解读任务 报告解读' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('download.png'), fullPage: true })
 })
