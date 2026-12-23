@@ -1,6 +1,7 @@
 """参数对齐：基线选择、七种结论和单条详情异常时的降级。"""
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +10,7 @@ from backend import alignment, main
 from backend.engine import catalog
 from backend.engine.sections import PARAM
 from backend.store import Store
+from scripts.sanitize_baselines import BASELINES, sanitize
 from tests.test_engine import reply, run
 
 BEDROCK, SUBSCRIPTION = "aws-bedrock", "claude-subscription"
@@ -236,3 +238,36 @@ def test_endpoint(tmp_path, monkeypatch):
         assert body["baseline"]["label"] == "Claude 订阅号" and body["groups"] == []
         for path in (f"{tid}/alignment/1", f"{tid}/alignment/-1", "unknown/alignment/0"):
             assert client.get(f"/api/tasks/{path}").status_code == 404
+
+
+@pytest.mark.parametrize("path", sorted(BASELINES.glob("*.json")), ids=lambda p: p.stem)
+def test_baselines_are_sanitized(path):
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert sanitize(doc) == doc, "请运行 python -m scripts.sanitize_baselines"
+    # 兜底检查：不依赖字段名，响应原文中不应再有成段密文。
+    assert not [c["key"] for c in doc["cases"] if re.search(r"[A-Za-z0-9+/=]{40,}", c["raw"])]
+
+
+def test_sanitize_masks_private_values():
+    uid, secret = "011CiEdoV3H1KKQmhb73e2xK", "Eo8BCioIAhgBIiQ" * 6
+    raw = (
+        f'{{"id": "msg_{uid}", "request_id": "req_{uid}", "signature": "{secret}\n'
+        f'...[省略中间 9 字符]...\n{secret}", "text": "见 https://relay.private.test/v1"}}'
+    )
+    case = {
+        "key": "basic_string",
+        "error": {"message": f"req_{uid} https://relay.private.test:8443/v1"},
+        "test_value": "toolu_nonexistent_compat_000 https://arxiv.org/pdf/1706.03762",
+        "raw": raw,
+    }
+    search = {"key": "server_web_search", "raw": f'"url": "https://go.dev/dl/", "encrypted_content": "{secret}"'}
+    doc = {"source": {"base_url": "https://relay.private.test"}, "cases": [case, search]}
+    clean = sanitize(doc)
+    text = json.dumps(clean, ensure_ascii=False)
+    assert not [leak for leak in (uid, secret, "private.test") if leak in text]
+    first, second = clean["cases"]
+    assert first["test_value"] == case["test_value"]
+    assert "省略中间 9 字符" in first["raw"] and "https://go.dev/dl/" in second["raw"]
+    # 同一 ID 在一个用例内的占位值保持一致。
+    assert first["error"]["message"].split()[0] in first["raw"]
+    assert sanitize(clean) == clean
