@@ -85,6 +85,47 @@ export type Result = {
   detail_rows: unknown[]
   issues: { level: string; message: string }[]
 }
+export type CheckState = 'pass' | 'partial' | 'fail' | 'na'
+type Check = { name: string; note: string; state: CheckState; seq: number | null }
+/** 测试汇总页的评分卡，由 backend/scorecard.py 生成。 */
+export type Scorecard = {
+  total: number | null
+  complete: boolean
+  counts: Record<'pass' | 'partial' | 'fail', number>
+  conclusion: { label: string; tone: CheckState; text: string }
+  response_model: string | null
+  channel: string
+  stream_latency_ms: number | null
+  tokens_per_second: number | null
+  sections: {
+    name: string
+    score: number
+    full: number
+    items: (Check & { description: string; score: number | null })[]
+  }[]
+  attribution: {
+    title: string
+    caption: string
+    bars: { name: string; percent: number; claimed: boolean }[]
+    state: CheckState
+    note: string
+    facts: [string, string][]
+    seq: number | null
+  } | null
+  cache: { passed: number; assessed: number; items: Check[] } | null
+  params: {
+    passed: number
+    assessed: number
+    rate: string
+    facts: { name: string; value: string; state: CheckState }[]
+    unsupported: { title: string; seq: number }[]
+  } | null
+  rates: { scope: string; name: string; passed: number; assessed: number; rate: string }[]
+  http: Partial<
+    Record<'ok' | 'client_error' | 'limited' | 'server_error' | 'other' | 'incomplete', number>
+  >
+  concurrency: { stable: string; limited: string } | null
+}
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response
   try {
