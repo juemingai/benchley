@@ -41,7 +41,7 @@ def run(protocol, events):
         assert data["stream"] is True
         assert data["model"] == BODY["model"]
         if protocol == "anthropic":
-            assert request.headers["anthropic-version"] == "2023-06-01"
+            assert request.headers["anthropic-version"] == "2026-10-21"
             assert data["output_config"]["effort"] == "high"
         elif protocol == "chat":
             assert data["reasoning_effort"] == "high"
@@ -176,9 +176,6 @@ def test_non_sse_and_non_generation():
         if request.content == b"{invalid":
             return httpx.Response(400, text="invalid json")
         data = json.loads(request.content)
-        if request.url.path.endswith("count_tokens"):
-            assert "stream" not in data
-            return httpx.Response(200, json={"input_tokens": 128})
         if data.get("stream") == "yes":
             return httpx.Response(400, text="invalid stream")
         return httpx.Response(200, json={"message": "ignored stream"})
@@ -186,8 +183,6 @@ def test_non_sse_and_non_generation():
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         assert do_request(CONFIG, "POST", "/v1/messages", BODY, client=client)["stream_error"]
         assert do_request(CONFIG, "GET", "/v1/models", client=client)["body"] == {"data": []}
-        count = do_request(CONFIG, "POST", "/v1/messages/count_tokens", BODY, client=client)
-        assert count["body"] == {"input_tokens": 128} and not count["stream"]
         for kwargs in [
             dict(raw_body="{invalid", key="invalid_json_body"),
             dict(body={**BODY, "stream": "yes"}, key="stream_wrong_type"),

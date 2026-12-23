@@ -83,4 +83,3 @@ def test_invalid_usage_is_missing_and_zero_is_preserved(bad):
     assert counts == {"input": None, "read": None, "write": 3, "output": 0, "write_1h": None, "write_5m": 3}
     assert cases.total_input(counts) == 3
     assert cases.total_input(cases.usage_of({"usage": bad})) == 0
-    assert cases.check_count_tokens(SimpleNamespace(body={"input_tokens": bad}), None)[0][0] == "fail"

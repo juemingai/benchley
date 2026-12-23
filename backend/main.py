@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import alignment
 from .analysis.routes import router as analysis_router
 from .analysis.service import AnalysisService
 from .engine import catalog, evaluate
@@ -183,6 +184,7 @@ class NewTask(Connected):
     sections: list[str] = Field(default=list(DEFAULT_SECTIONS), max_length=len(SECTIONS))
     stream: bool = False
     repeat: Literal[1, 10] = 1
+    channel: Literal["aws-bedrock", "claude-subscription"]
 
     @field_validator("sections")
     @classmethod
@@ -192,7 +194,7 @@ class NewTask(Connected):
         return [name for name in SECTIONS if name in value]
 
     def options(self):
-        return self.model_dump(include={"sections", "stream", "repeat"})
+        return self.model_dump(include={"sections", "stream", "repeat", "channel"})
 
 
 def upstream(config, probe=False):
@@ -245,7 +247,7 @@ def models(data: Connected):
     ids = upstream(data.config)
     entry["ids"] = set(ids)
     specs = catalog(data.config.protocol)
-    return {"models": ids, "sections": describe(specs)}
+    return {"models": ids, "sections": describe(specs), "channels": alignment.channels(ids)}
 
 
 @app.post("/api/tasks", status_code=201)
@@ -287,6 +289,14 @@ def scorecard(tid: str, index: int):
     if not 0 <= index < len(snapshot["models"]):
         raise HTTPException(404, "模型不存在")
     return build_scorecard(app.state.store, snapshot, index)
+
+
+@app.get("/api/tasks/{tid}/alignment/{index}")
+def aligned(tid: str, index: int):
+    snapshot = task(tid)
+    if not 0 <= index < len(snapshot["models"]):
+        raise HTTPException(404, "模型不存在")
+    return alignment.build(app.state.store, snapshot, index)
 
 
 @app.get("/api/tasks/{tid}/cases/{index}/{seq}")

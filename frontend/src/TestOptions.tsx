@@ -1,11 +1,19 @@
 import { Info } from 'lucide-react'
 import { Button } from './ui'
-import { PARAM_SECTION, sectionName, type RunOptions, type Section } from './api'
+import {
+  PARAM_SECTION,
+  channels as channelNames,
+  sectionName,
+  type Channel,
+  type RunOptions,
+  type Section,
+} from './api'
 
 type Props = {
   sections: Section[]
+  channels: Channel[]
   value: RunOptions
-  models: number
+  models: string[]
   onChange: (value: RunOptions) => void
   onReset: () => void
 }
@@ -56,7 +64,7 @@ function Choices<T extends string>({
 }: {
   title: string
   name: string
-  value: T
+  value?: T
   items: { value: T; label: string; text: string }[]
   onChange: (value: T) => void
 }) {
@@ -83,13 +91,19 @@ function Choices<T extends string>({
   )
 }
 
-export function TestOptions({ sections, value, models, onChange, onReset }: Props) {
+export function TestOptions({ sections, channels, value, models, onChange, onReset }: Props) {
   const chosen = sections.filter((s) => value.sections.includes(s.name))
   const count = chosen.reduce((sum, s) => sum + s.applicable, 0)
   // 按实际可运行的板块提示，协议不适用的检测不会发出请求。
   const has = (name: string) => chosen.some((s) => s.name === name)
   const native = (name: string) => chosen.some((s) => s.name === name && s.applicable === s.total)
+  const channel = channels.find((c) => c.id === value.channel)
+  const missing = channel ? models.filter((m) => !channel.models.includes(m)) : []
   const notes = [
+    has(PARAM_SECTION) &&
+      channel &&
+      missing.length > 0 &&
+      `${missing.join('、')} 没有「${channel.label}」基线，参数对齐将无法对比，其他测试不受影响。`,
     has('稳定性并发') && '包含 10 路、20 路并发测试，可能触发限流。',
     has('缓存命中率') && '1 小时缓存验证需要等待约 6 分钟。',
     native('身份真实性') && '安全基线会发送 3 次违规请求，用于检查拒绝方式，可能被上游记录。',
@@ -103,6 +117,19 @@ export function TestOptions({ sections, value, models, onChange, onReset }: Prop
   }
   return (
     <>
+      <Choices
+        title="模型渠道"
+        name="channel"
+        value={value.channel}
+        onChange={(channel) => onChange({ ...value, channel })}
+        items={channels.map(({ id, models: covered }) => ({
+          value: id,
+          label: channelNames[id],
+          text: `参数对齐以该渠道的实测结果为基线。所选模型中 ${
+            models.filter((m) => covered.includes(m)).length
+          } / ${models.length} 个有同型号基线。`,
+        }))}
+      />
       <fieldset className="choices">
         <legend>测试项目</legend>
         <div className="option-tools">
@@ -169,8 +196,9 @@ export function TestOptions({ sections, value, models, onChange, onReset }: Prop
         <Info size={18} />
         <div>
           {count
-            ? `每个模型运行 ${count} 条用例，共 ${models} 个模型。部分用例会多次请求。`
+            ? `每个模型运行 ${count} 条用例，共 ${models.length} 个模型。部分用例会多次请求。`
             : '请至少选择一个测试项目。'}
+          {!value.channel && <p>请先选择被测模型的渠道。</p>}
           {notes.map((note) => (
             <p key={String(note)}>{note}</p>
           ))}

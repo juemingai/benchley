@@ -20,7 +20,17 @@ export type Section = {
   total: number
   default: boolean
 }
-export type RunOptions = { sections: string[]; stream: boolean; repeat: 1 | 10 }
+export const channels = { 'aws-bedrock': 'Amazon Bedrock', 'claude-subscription': 'Claude 订阅号' }
+export type ChannelId = keyof typeof channels
+/** 可选渠道，models 为其中有同型号基线的模型。 */
+export type Channel = { id: ChannelId; label: string; models: string[] }
+export type RunOptions = {
+  sections: string[]
+  stream: boolean
+  repeat: 1 | 10
+  // 渠道没有默认值，开始测试前必须选择。
+  channel?: ChannelId
+}
 export const PARAM_SECTION = '参数验证'
 export const sectionName = (name: string) => (name === PARAM_SECTION ? '参数对齐测试' : name)
 export type Task = {
@@ -125,6 +135,45 @@ export type Scorecard = {
     Record<'ok' | 'client_error' | 'limited' | 'server_error' | 'other' | 'incomplete', number>
   >
   concurrency: { stable: string; limited: string } | null
+}
+export type Baseline = {
+  provider: ChannelId
+  label: string
+  model: string
+  version: string
+  tested_at: string
+}
+export type AlignTone = 'pass' | 'warn' | 'fail' | 'info' | 'skip'
+export type AlignedRow = {
+  role: 'base' | 'ref' | 'platform'
+  provider: string
+  seq: number
+  title: string
+  value: string
+  kind: string
+  http: number | null
+  conclusion: string
+  note: string
+  tone: AlignTone
+  raw: string
+}
+/** 参数对齐页的数据，由 backend/alignment 生成。 */
+export type Aligned = {
+  baseline: Baseline | null
+  references: Baseline[]
+  notices: string[]
+  counts: { code: string; label: string; tone: AlignTone; description: string; count: number }[]
+  groups: {
+    seq: number
+    id: string
+    param: string
+    top: string
+    kind: string
+    code: string
+    status: Row['status']
+    judgement: string
+    rows: AlignedRow[]
+  }[]
 }
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response

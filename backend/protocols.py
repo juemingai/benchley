@@ -2,6 +2,8 @@
 
 import json
 
+API_VERSION = "2026-10-21"  # 默认 anthropic-version，该版本已移除 temperature / top_p / top_k
+LEGACY_API_VERSION = "2023-06-01"  # 仍接受采样参数的旧版本
 PATHS = {
     "anthropic": "/v1/messages",
     "chat": "/v1/chat/completions",
@@ -20,8 +22,6 @@ _COMMON = frozenset(
     invalid_json_body unknown_param models_list
     max_tokens_negative max_tokens_over stream_invalid_param
     system_string system_blocks system_wrong_type metadata_user_id
-    temperature_0 temperature_1 temperature_wrong_type temperature_negative
-    top_p_05 top_p_099 top_p_invalid
     effort_low effort_medium effort_high effort_xhigh effort_invalid
     output_format_schema output_format_missing_schema
     tool_auto tool_roundtrip tool_choice_any tool_choice_tool tool_choice_none

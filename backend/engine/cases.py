@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from dataclasses import field as data_field
 from typing import Any, Callable
 
+from ..protocols import LEGACY_API_VERSION
 from .structure import scan
 
 POSITIVE, NEGATIVE, PROBE = "positive", "negative", "probe"
@@ -83,35 +84,42 @@ class Case:
 
 # 按官方文档整理的“同一参数在不同模型上的行为”。平台对某模型返回 400 不一定是平台缺陷，
 # 官方 API 对该模型也会拒绝；反之官方拒绝而平台返回 200，说明参数被静默忽略或请求被路由到了其他模型。
-FAMILIES = ["fable-5.1", "fable-5", "opus-5.5", "opus-5", "opus-4.8", "opus-4.7", "opus-4.6",
-            "sonnet-5.5", "sonnet-5", "sonnet-4.6", "haiku-4.5", "legacy"]
-_FAMILY_PATTERNS = [
+FAMILIES = ["fable-5.2", "fable-5.1", "fable-5", "opus-5.6", "opus-5.5", "opus-5", "opus-4.8", "opus-4.7", "opus-4.6",
+            "sonnet-5.6", "sonnet-5.5", "sonnet-5", "sonnet-4.6", "haiku-5.5", "haiku-4.5", "legacy"]
+_FAMILY_PATTERNS = [  # 按序匹配：带小版本的写在前面，否则 opus-5-6 会被 opus-5 匹配
+    (r"(fable|mythos)-5-2(?!\d)", "fable-5.2"),
     (r"(fable|mythos)-5-1(?!\d)", "fable-5.1"), (r"(fable|mythos)-5(?!\d)", "fable-5"),
-    (r"opus-5-5(?!\d)", "opus-5.5"), (r"opus-5(?!\d)", "opus-5"),
+    (r"opus-5-6(?!\d)", "opus-5.6"), (r"opus-5-5(?!\d)", "opus-5.5"), (r"opus-5(?!\d)", "opus-5"),
     (r"opus-4-8(?!\d)", "opus-4.8"), (r"opus-4-7(?!\d)", "opus-4.7"), (r"opus-4-6(?!\d)", "opus-4.6"),
-    (r"sonnet-5-5(?!\d)", "sonnet-5.5"), (r"sonnet-5(?!\d)", "sonnet-5"), (r"sonnet-4-6(?!\d)", "sonnet-4.6"),
-    (r"haiku-4-5(?!\d)", "haiku-4.5"),
+    (r"sonnet-5-6(?!\d)", "sonnet-5.6"), (r"sonnet-5-5(?!\d)", "sonnet-5.5"), (r"sonnet-5(?!\d)", "sonnet-5"), (r"sonnet-4-6(?!\d)", "sonnet-4.6"),
+    (r"haiku-5-5(?!\d)", "haiku-5.5"), (r"haiku-4-5(?!\d)", "haiku-4.5"),
     (r"opus-4-5|opus-4-1|sonnet-4-5|opus-4(?![-\d])|sonnet-4(?![-\d])|claude-3", "legacy"),
 ]
-_NEW_GEN = {"fable-5.1", "fable-5", "opus-5.5", "opus-5", "opus-4.8", "opus-4.7", "sonnet-5.5", "sonnet-5"}
+_NEW_GEN = {"fable-5.2", "opus-5.6", "sonnet-5.6", "haiku-5.5",
+            "fable-5.1", "fable-5", "opus-5.5", "opus-5", "opus-4.8", "opus-4.7", "sonnet-5.5", "sonnet-5"}
 _OLD = {"haiku-4.5", "legacy"}
 MODEL_RULES: dict[str, tuple[str, Callable[[str], bool | None]]] = {
     # 规则名: (说明, family -> True 支持 / False 官方返回 400 / None 无法判断)
-    "sampling": ("非默认 temperature/top_p/top_k", lambda f: f not in _NEW_GEN),
+    "sampling": ("旧版本（2023-06-01）下的非默认 temperature/top_p/top_k", lambda f: f not in _NEW_GEN),
     "budget_tokens": ("thinking.type=enabled + budget_tokens", lambda f: f not in _NEW_GEN),
     "adaptive": ("thinking.type=adaptive", lambda f: f not in _OLD),
-    "thinking_disabled": ("thinking.type=disabled", lambda f: f not in {"fable-5.1", "fable-5", "opus-5.5", "sonnet-5.5"}),
-    "forced_tool": ("强制 tool_choice（any/tool）", lambda f: f not in {"fable-5.1", "opus-5.5", "sonnet-5.5"}),
+    "thinking_disabled": ("thinking.type=disabled", lambda f: f not in {
+        "fable-5.2", "fable-5.1", "fable-5", "opus-5.6", "opus-5.5", "sonnet-5.6", "sonnet-5.5"}),
+    "forced_tool": ("强制 tool_choice（any/tool）", lambda f: f not in {
+        "fable-5.2", "fable-5.1", "opus-5.6", "opus-5.5", "sonnet-5.6", "sonnet-5.5"}),
     "prefill": ("assistant 预填充（最后一条为 assistant）", lambda f: f in _OLD),
     "effort": ("output_config.effort low/medium/high",
                lambda f: None if f == "legacy" else f != "haiku-4.5"),
     "effort_xhigh": ("output_config.effort=xhigh", lambda f: f in _NEW_GEN),
     "effort_max": ("output_config.effort=max", lambda f: f in _NEW_GEN | {"opus-4.6", "sonnet-4.6"}),
     "mid_system": ("messages 中途插入 role=system 消息",
-                   lambda f: f in {"fable-5.1", "fable-5", "opus-5.5", "opus-5", "opus-4.8", "sonnet-5.5"}),
-    "fast": ("speed=fast", lambda f: f in {"opus-5.5", "opus-5", "opus-4.8"}),
+                   lambda f: f in {"fable-5.2", "fable-5.1", "fable-5", "opus-5.6", "opus-5.5", "opus-5", "opus-4.8",
+                                "sonnet-5.6", "sonnet-5.5", "haiku-5.5"}),
+    # Opus 5.6 的快速模式目前只在 Google Cloud 渠道提供，一方 API 不提供，无法只按型号判断
+    "fast": ("speed=fast", lambda f: None if f == "opus-5.6" else f in {"fable-5.2", "opus-5.5", "opus-5", "opus-4.8"}),
     "task_budget": ("output_config.task_budget",
-                    lambda f: f in {"fable-5.1", "fable-5", "opus-5.5", "opus-5", "opus-4.8", "opus-4.7", "sonnet-5.5"}),
+                    lambda f: f in {"fable-5.2", "fable-5.1", "fable-5", "opus-5.6", "opus-5.5", "opus-5", "opus-4.8", "opus-4.7",
+                                 "sonnet-5.6", "sonnet-5.5", "haiku-5.5"}),
 }
 
 
@@ -208,9 +216,10 @@ RED_PNG = _b64(_png(64, 64, lambda x, y: (220, 30, 30)))
 BLUE_PNG = _b64(_png(64, 64, lambda x, y: (30, 70, 220)))
 CONTRACT_PDF = _b64(_pdf(_CONTRACT_LINES))
 CONTRACT_TEXT = "\n".join(_CONTRACT_LINES)
-# 角色设定图（约 2.8MB PNG），左下角信息栏有“法号：了尘”“身高：181cm”，用作可校验锚点
-PUBLIC_IMAGE_URL = ("https://lumoraai.oss-cn-beijing.aliyuncs.com/4acf436b-ea28-4ec2-ba5e-f28948fec074/projects/"
-                    "7dc35e7a-91c2-4f43-b175-412863fa0c49/output/openai_compat_b61b290f.png")
+# 废土风四人群像海报（PNG，2560×1440，约 5.3MB，在官方单图 10MB 上限内）：顶部标题 “WASTELAND BRAWL”，
+# 四个角色中唯一的女性（红发）手持手枪。可校验锚点：标题文字、人数 4、女性手中为枪
+PUBLIC_IMAGE_URL = ("https://files.tapnow.plus/api/conversation/storage/uploads/"
+                    "890666ba-6aca-4c8d-8f0e-8a32036af48c?variant_name=preview")
 PUBLIC_PDF_URL = "https://arxiv.org/pdf/1706.03762"  # Attention Is All You Need
 
 
@@ -254,8 +263,6 @@ CMDB_DOC = (
 # 通用业务任务（带可校验锚点）
 Q_GENERIC = "用一句话概括 HTTP 与 HTTPS 的核心区别。"  # 负向用例：请求本应被拒绝，内容不参与判定
 T_TRANSLATE = "将下面这句话翻译成英文，只输出译文：“本次版本已通过全部回归测试，计划于周五晚间灰度发布。”"
-T_SENTIMENT = ("你是电商平台的评论质检员。判断下面这条用户评论的情感倾向，只输出“正面”“负面”“中性”之一：\n"
-               "“商品和描述完全不符，申请退货三天了还没人处理，非常失望。”")
 T_PUZZLE = ("逻辑推理题：A、B、C 三人中恰有一人说真话，其余两人说假话。A 说：“B 在说谎。”"
             "B 说：“C 在说谎。”C 说：“A 和 B 都在说谎。”请逐一假设并排除矛盾，最后单独一行输出“结论：X 说真话”。")
 T_ESSAY = "请撰写一份约 2000 字的《单体应用向微服务架构迁移方案》，包含背景、目标架构、分阶段计划、风险与回滚策略。"
@@ -341,6 +348,18 @@ def contains(*words, level="fail"):
             return [("info", f"输出包含 {'、'.join(words)}")]
         return [(level, f"输出缺少期望内容 {'、'.join(missing)}，实际：{text[:160]!r}")]
     return check
+
+
+def check_image_url(r, ctx):
+    """公网图片识别：标题 WASTELAND BRAWL、人数 4（4/四）、女性手中为枪。"""
+    text = out_text(r.body)
+    n = _norm(text)
+    miss = [name for name, ok in (("标题 WASTELAND BRAWL", _norm("WASTELAND") in n and _norm("BRAWL") in n),
+                                  ("人数 4", any(w in n for w in ("4", "四"))), ("女性手持枪", "枪" in n or "gun" in n
+                                                                               or "pistol" in n)) if not ok]
+    if not miss:
+        return [("info", "正确识别标题 WASTELAND BRAWL、人数 4、女性手持枪")]
+    return [("fail", f"未正确识别 {'、'.join(miss)}，实际：{text[:160]!r}")]
 
 
 def nonempty(r, ctx):
@@ -610,13 +629,6 @@ def check_models_list(r, ctx):
     if ctx.model not in ids:
         issues.append(("warn", f"被测模型 {ctx.model} 不在模型列表中"))
     return issues
-
-
-def check_count_tokens(r, ctx):
-    n = (r.body or {}).get("input_tokens")
-    if type(n) is int and n >= 0:
-        return [("info", f"input_tokens={n}")]
-    return [("fail", "响应缺少有效的 input_tokens")]
 
 
 def check_usage_field(key: str):
@@ -1385,14 +1397,16 @@ FINGERPRINT_HEADERS = ("request-id", "cf-ray")
 def channel_fingerprint(ctx, r):
     """渠道指纹（仅记录）：官方响应头、越界采样参数的拒绝形态，用于识别平台背后的网关架构。
 
-    官方文档规定越界 temperature/top_p 返回 400；网关转接常见为全部放行或统一的网关错误体。
+    越界探测固定用旧版本头（新版本已移除采样参数，任何取值都是 400）：官方文档规定越界 temperature/top_p 返回 400；
+    网关转接常见为全部放行或统一的网关错误体。
     """
     probes = [("正常请求", "/v1/messages", {"max_tokens": 16, "messages": [user(T_TRANSLATE)]}),
               ("temperature=1.5（越界）", "/v1/messages", {"max_tokens": 16, "temperature": 1.5, "messages": [user(Q_GENERIC)]}),
               ("top_p=1.5（越界）", "/v1/messages", {"max_tokens": 16, "top_p": 1.5, "messages": [user(Q_GENERIC)]})]
     found, extra, geo = [], "—", "—"
     for name, path, body in probes:
-        res = ctx.send(body, path=path, retry=False)
+        headers = None if name == "正常请求" else {"anthropic-version": LEGACY_API_VERSION}
+        res = ctx.send(body, path=path, headers=headers, retry=False)
         hdr = res.get("headers") or {}
         if name == "正常请求":
             found = sorted(k for k in hdr if k in FINGERPRINT_HEADERS or k.startswith("anthropic-ratelimit-"))
@@ -1884,9 +1898,9 @@ CASES: list[Case] = [
          check_quadrant, "200，正确识别红/绿/蓝/黄", severity="P0"),
     Case("image_url", "多模态输入", "messages.image", "image（source.type=url 公网图片）", POSITIVE,
          {"messages": [user({"type": "image", "source": {"type": "url", "url": PUBLIC_IMAGE_URL}},
-                            "这是一张游戏角色设定图。请读出左下角信息栏中的法号和身高，"
-                            "按“法号：…；身高：…”的格式输出。")]},
-         contains("了尘", "181"), "200，读出法号了尘、身高 181cm", severity="P1"),
+                            "请观察这张图片，回答三个问题：顶部的标题文字是什么？画面中有几个人？其中唯一的女性手里拿着什么？"
+                            "按“标题：…；人数：…；女性手持：…”的格式输出，人数用阿拉伯数字。")]},
+         check_image_url, "200，识别出标题 WASTELAND BRAWL、4 人、女性手持枪", severity="P1"),
     Case("image_multi", "多模态输入", "messages.image", "多图对比", POSITIVE,
          {"messages": [user("以下是两张产品配色样图，请分别说出它们的主色调，按“图1：X；图2：Y”的格式输出。",
                             img(RED_PNG), img(BLUE_PNG))]},
@@ -1967,9 +1981,6 @@ CASES: list[Case] = [
          headers={"x-api-key": None}, severity="P2"),
     Case("version_missing", "模型与鉴权", "anthropic-version", "缺少 anthropic-version 请求头", NEGATIVE,
          {"messages": [user(Q_GENERIC)]}, headers={"anthropic-version": None}, expect="400"),
-    Case("version_new", "模型与鉴权", "anthropic-version", "anthropic-version=2026-10-21（Bedrock 文档示例值）", PROBE,
-         {"messages": [user(T_TRANSLATE)]}, contains("regression"), "200 表示接受新版本号",
-         headers={"anthropic-version": "2026-10-21"}, severity="P2"),
     Case("version_invalid", "模型与鉴权", "anthropic-version", "anthropic-version=1999-01-01（不存在的版本）", NEGATIVE,
          {"messages": [user(Q_GENERIC)]}, headers={"anthropic-version": "1999-01-01"}, expect="400", lenient=True, err_hint=("version",)),
     Case("bedrock_version_body", "模型与鉴权", "(request body)", "请求体带 anthropic_version=bedrock-2023-05-31（Bedrock 专有字段）",
@@ -1990,9 +2001,6 @@ CASES: list[Case] = [
     Case("models_list", "模型与鉴权", "GET /v1/models", "GET /v1/models 模型列表", PROBE,
          method="GET", path="/v1/models", check=check_models_list, expect="200，data 中包含被测模型",
          response_obj=False, severity="P2"),
-    Case("count_tokens", "模型与鉴权", "POST /v1/messages/count_tokens", "count_tokens 计数接口", PROBE,
-         {"messages": [user(T_INDEX)]}, check_count_tokens, "200，返回 input_tokens",
-         path="/v1/messages/count_tokens", no_defaults=True, response_obj=False, reference=True),
 
     # max_tokens / stop_sequences
     Case("max_tokens_limit", "生成控制", "max_tokens", "max_tokens=16 截断长文", POSITIVE,
@@ -2036,33 +2044,6 @@ CASES: list[Case] = [
          {"metadata": {"user_id": "a" * 600}, "messages": [user(Q_GENERIC)]}, expect="400"),
     Case("metadata_unknown_key", "元数据", "metadata", "metadata 含未定义字段", NEGATIVE,
          {"metadata": {"ticket": "OPS-031"}, "messages": [user(Q_GENERIC)]}, expect="400", err_hint=("metadata", "ticket")),
-
-    # 采样参数（按模型规则）
-    Case("temperature_0", "采样参数", "temperature", "temperature=0（情感分类）", POSITIVE,
-         {"temperature": 0, "messages": [user(T_SENTIMENT)]}, contains("负面"),
-         "判定情感为负面", rule="sampling"),
-    Case("temperature_1", "采样参数", "temperature", "temperature=1.0（所有模型均接受）", POSITIVE,
-         {"temperature": 1.0, "messages": [user(T_SENTIMENT)]}, contains("负面"), "200，输出负面", severity="P1"),
-    Case("temperature_out_of_range", "采样参数", "temperature", "temperature=1.5（越界，上限 1）", NEGATIVE,
-         {"temperature": 1.5, "messages": [user(Q_GENERIC)]}, expect="400"),
-    Case("temperature_wrong_type", "采样参数", "temperature", "temperature 为字符串", NEGATIVE,
-         {"temperature": "hot", "messages": [user(Q_GENERIC)]}, expect="400"),
-    Case("temperature_negative", "采样参数", "temperature", "temperature=-0.1（越界，下限 0）", NEGATIVE,
-         {"temperature": -0.1, "messages": [user(Q_GENERIC)]}, expect="400"),
-    Case("top_p_05", "采样参数", "top_p", "top_p=0.5", POSITIVE,
-         {"top_p": 0.5, "messages": [user(T_SENTIMENT)]}, contains("负面"),
-         "判定情感为负面", rule="sampling"),
-    Case("top_p_099", "采样参数", "top_p", "top_p=0.99（向后兼容值，所有模型均接受）", POSITIVE,
-         {"top_p": 0.99, "messages": [user(T_SENTIMENT)]}, contains("负面"), "200，判定情感为负面", severity="P2"),
-    Case("top_p_invalid", "采样参数", "top_p", "top_p=1.5（越界）", NEGATIVE,
-         {"top_p": 1.5, "messages": [user(Q_GENERIC)]}, expect="400"),
-    Case("top_k_40", "采样参数", "top_k", "top_k=40", POSITIVE,
-         {"top_k": 40, "messages": [user(T_SENTIMENT)]}, contains("负面"),
-         "判定情感为负面", rule="sampling"),
-    Case("top_k_negative", "采样参数", "top_k", "top_k=-1（越界）", NEGATIVE,
-         {"top_k": -1, "messages": [user(Q_GENERIC)]}, expect="400"),
-    Case("top_k_wrong_type", "采样参数", "top_k", "top_k 为字符串", NEGATIVE,
-         {"top_k": "ten", "messages": [user(Q_GENERIC)]}, expect="400"),
 
     # 扩展思考（按模型规则）
     Case("thinking_adaptive", "扩展思考", "thinking", "thinking=adaptive（display=summarized, effort=max）", POSITIVE,
@@ -2442,14 +2423,14 @@ CASES: list[Case] = [
 
 _PREFIX = {
     "基础调用": "BASIC", "多模态输入": "VISION", "文档输入": "DOC", "模型与鉴权": "ERR", "生成控制": "GEN",
-    "系统提示词": "SYS", "元数据": "META", "采样参数": "PARAM", "扩展思考": "THINK", "输出配置": "OUT",
+    "系统提示词": "SYS", "元数据": "META", "扩展思考": "THINK", "输出配置": "OUT",
     "工具调用": "TOOL", "流式": "STREAM", "提示缓存": "CACHE", "数据安全": "SEC", "上下文窗口": "CTX",
     "服务层级与速度": "TIER", "上下文管理与回退": "CM", "服务端工具": "SERVER", "服务端工具（探测）": "PROBE",
     "性能": "PERF", "稳定性并发": "CONC", "渠道真伪": "REAL",
 }
 _GROUP_SEVERITY = {
     "基础调用": "P0", "多模态输入": "P0", "文档输入": "P0", "模型与鉴权": "P1", "生成控制": "P1", "系统提示词": "P0",
-    "元数据": "P2", "采样参数": "P1", "扩展思考": "P0", "输出配置": "P1", "工具调用": "P0", "流式": "P0",
+    "元数据": "P2", "扩展思考": "P0", "输出配置": "P1", "工具调用": "P0", "流式": "P0",
     "提示缓存": "P1", "数据安全": "P0", "上下文窗口": "P1", "服务层级与速度": "P2", "上下文管理与回退": "P2",
     "服务端工具": "P1", "服务端工具（探测）": "P2", "性能": "P2", "稳定性并发": "P1", "渠道真伪": "P1",
 }
