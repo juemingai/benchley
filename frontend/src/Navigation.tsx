@@ -1,6 +1,6 @@
 import { useRef, useState, useSyncExternalStore } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowUpRight, Github, History, Menu, Moon, SquarePlus, Sun, X } from 'lucide-react'
+import { ArrowUpRight, Github, History, Menu, Moon, Settings, SquarePlus, Sun, X } from 'lucide-react'
 import logo from '../../assets/benchley.svg'
 import darkLogo from '../../assets/benchley-dark.svg'
 import { Button } from './ui'
@@ -12,7 +12,7 @@ function subscribe(notify: () => void) {
 }
 const isWide = () => wide.matches
 
-export default function Navigation({ history }: { history: boolean }) {
+export default function Navigation({ page }: { page: 'new' | 'history' | 'settings' }) {
   const desktop = useSyncExternalStore(subscribe, isWide)
   const [dark, setDark] = useState(document.documentElement.dataset.theme === 'dark')
   const navigating = useRef(false)
@@ -67,7 +67,7 @@ export default function Navigation({ history }: { history: boolean }) {
             <SquarePlus size={19} aria-hidden />
             新建任务
           </>,
-          !history,
+          page === 'new',
         )}
         {link(
           '#history',
@@ -75,7 +75,15 @@ export default function Navigation({ history }: { history: boolean }) {
             <History size={19} aria-hidden />
             历史任务
           </>,
-          history,
+          page === 'history',
+        )}
+        {link(
+          '#settings',
+          <>
+            <Settings size={19} aria-hidden />
+            设置
+          </>,
+          page === 'settings',
         )}
       </nav>
       <div className="sidebar-tools">

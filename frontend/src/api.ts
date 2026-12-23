@@ -118,3 +118,55 @@ export const fmtDate = (t: number) =>
 export const ms = (v?: number | null) =>
   v == null ? '—' : v < 1000 ? v + ' ms' : (v / 1000).toFixed(2) + ' s'
 export const num = (v?: number | null) => (v == null ? '—' : v.toLocaleString('zh-CN'))
+
+export const apiFormats = {
+  anthropic: 'Anthropic Messages',
+  chat: 'Chat Completions',
+  responses: 'Responses',
+  gemini: 'Gemini generateContent',
+}
+export const reasoningLevels = ['low', 'medium', 'high', 'xhigh', 'max']
+export type ModelSetting = {
+  id: string
+  context_window: number
+  max_output_tokens: number
+  reasoning_levels: string[]
+}
+export type ModelProvider = {
+  id: number
+  name: string
+  format: keyof typeof apiFormats
+  base_url: string
+  auth: keyof typeof authTypes
+  enabled: boolean
+  header_names: string[]
+  models: ModelSetting[]
+}
+export type ReaderChoice = { provider_id: number; model_id: string; reasoning: string | null }
+export type ModelSettings = { providers: ModelProvider[]; reader: ReaderChoice | null }
+
+export const verdicts = {
+  replace: '可替代官方端点',
+  conditional: '有条件替代',
+  reject: '不建议替代',
+  insufficient: '证据不足',
+}
+export type Point = { lead: string; detail: string; refs: string[] }
+export type Interpretation = {
+  verdict: keyof typeof verdicts
+  summary: string
+  replacement: Point[]
+  risks: Point[]
+  usable: Point[]
+  advice: Point[]
+  cases: Record<string, { model: number; seq: number; title: string }>
+  partial: boolean
+}
+export type Analysis = {
+  status: 'none' | 'running' | 'completed' | 'failed'
+  progress: string
+  error: string
+  model: string
+  updated?: number
+  result: Interpretation | null
+}

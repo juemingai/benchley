@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import time
 import uuid
 from contextlib import contextmanager
@@ -55,6 +56,41 @@ def messages(model, text, uid):
     yield dict(
         type="message_delta",
         delta=dict(stop_reason="end_turn", stop_sequence=None),
+        usage=dict(output_tokens=12),
+    )
+    yield dict(type="message_stop")
+
+
+def interpretation(prompt):
+    """按解读 Agent 的提示词生成合规结论：引用提示词里真实出现过的用例。"""
+    required = re.search(r"必须出现在「P0 风险」的引用：(\[[^\]]*\])", prompt)
+    required = json.loads(required.group(1).replace('\\"', '"')) if required else []
+    first = re.search(r"- ((?:M\d+:)?[\w.-]+) \| ", prompt).group(1)
+
+    def point(lead, refs):
+        return dict(lead=lead, detail="模拟解读内容。", refs=refs)
+
+    return dict(
+        verdict="conditional",
+        summary="模拟结论：可在限定范围内接入。",
+        replacement=[point("核心能力需复核", [first])],
+        risks=[point("存在需要处理的风险", required)] if required else [],
+        usable=[],
+        advice=[point("先做官方基线对比", [])],
+    )
+
+
+def tool_call(model, arguments, uid):
+    events = messages(model, "", uid)
+    yield next(events)
+    block = dict(type="tool_use", id="toolu_" + uid, name="final_result", input={})
+    yield dict(type="content_block_start", index=0, content_block=block)
+    delta = dict(type="input_json_delta", partial_json=json.dumps(arguments, ensure_ascii=False))
+    yield dict(type="content_block_delta", index=0, delta=delta)
+    yield dict(type="content_block_stop", index=0)
+    yield dict(
+        type="message_delta",
+        delta=dict(stop_reason="tool_use", stop_sequence=None),
         usage=dict(output_tokens=12),
     )
     yield dict(type="message_stop")
@@ -197,6 +233,9 @@ class Provider(BaseHTTPRequestHandler):
         if model == "claude-test-json":
             return self.reply(200, dict(model=model, content=[dict(type="text", text="非流式响应")]))
         prompt = str(body.get("messages", body.get("input")))
+        reading = path == "/v1/messages" and any(
+            t.get("name") == "final_result" for t in body.get("tools") or []
+        )
         if not body.get("stream"):
             data = complete(path, model, answer(prompt), uuid.uuid4().hex)
             if model == "claude-test-cut":  # 内容长度正确，但 JSON 不完整
@@ -206,7 +245,16 @@ class Provider(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.end_headers()
         stream = STREAMS[path]
-        for seq, event in enumerate(stream(model, answer(prompt), uuid.uuid4().hex)):
+        if reading:
+            text = "".join(
+                block.get("text", "")
+                for message in body["messages"]
+                for block in (message["content"] if isinstance(message["content"], list) else [])
+            ) or str(body["messages"][0]["content"])
+            events = tool_call(model, interpretation(text), uuid.uuid4().hex)
+        else:
+            events = stream(model, answer(prompt), uuid.uuid4().hex)
+        for seq, event in enumerate(events):
             if stream is responses:
                 event["sequence_number"] = seq
             data = event if isinstance(event, str) else json.dumps(event, ensure_ascii=False)

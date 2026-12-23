@@ -17,8 +17,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .analysis.routes import router as analysis_router
+from .analysis.service import AnalysisService
 from .engine import catalog, evaluate
 from .engine.sections import DEFAULT_SECTIONS, SECTIONS, describe
+from .llm.config import ProviderStore
+from .llm.routes import router as settings_router
 from .provider import Provider, list_models
 from .store import DetailTooLarge, Store, scrubber
 
@@ -102,12 +106,17 @@ async def lifespan(app):
     app.state.workers = Workers(store)
     app.state.connections = {}
     app.state.lock = threading.Lock()
+    app.state.providers = ProviderStore(store)
+    app.state.analysis = AnalysisService(store, app.state.providers)
     yield
+    await app.state.analysis.shutdown()
     for tid in list(app.state.workers.jobs):
         app.state.workers.stop(tid, shutdown=True)
 
 
 app = FastAPI(title="Benchley", lifespan=lifespan, docs_url=None, redoc_url=None)
+app.include_router(settings_router)
+app.include_router(analysis_router)
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 
 

@@ -17,6 +17,28 @@ _MAX_MODEL_PAGE_BYTES = 8_000_000
 _MAX_MODEL_LIST_BYTES = 16 * 1024 * 1024
 
 
+def clean_url(value: str) -> str:
+    """校验并规整 HTTP(S) 地址，拒绝凭据、查询参数和片段。"""
+    message = "请填写 HTTP 或 HTTPS 地址，地址中不能含凭据、查询参数或片段"
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in {"https", "http"}
+        or not parsed.hostname
+        or parsed.port == 0
+        or parsed.username is not None
+        or parsed.password is not None
+        or "\\" in value
+        or "#" in value
+        or "?" in value
+        or re.search(r"[\s\x00-\x1f]", value)
+    ):
+        raise ValueError(message)
+    try:
+        return str(httpx.URL(value))
+    except httpx.InvalidURL:
+        raise ValueError("无效的请求地址") from None
+
+
 class Provider(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     provider: str = Field(min_length=1, max_length=100)
@@ -33,26 +55,10 @@ class Provider(BaseModel):
     def valid_url(cls, value, info):
         if info.field_name == "website" and not value:
             return ""
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme not in {"https", "http"}
-            or not parsed.hostname
-            or parsed.port == 0
-            or parsed.username is not None
-            or parsed.password is not None
-            or "\\" in value
-            or "#" in value
-            or "?" in value
-            or re.search(r"[\s\x00-\x1f]", value)
-        ):
-            raise ValueError("请填写 HTTP 或 HTTPS 地址，地址中不能含凭据、查询参数或片段")
-        try:
-            url = httpx.URL(value)
-        except httpx.InvalidURL:
-            raise ValueError("无效的请求地址") from None
+        url = clean_url(value)
         if info.field_name == "website":
-            return str(url)
-        return re.sub(r"/v1(?:/(?:messages|chat/completions|responses|models))?$", "", str(url).rstrip("/"))
+            return url
+        return re.sub(r"/v1(?:/(?:messages|chat/completions|responses|models))?$", "", url.rstrip("/"))
 
     @field_validator("api_key")
     @classmethod
