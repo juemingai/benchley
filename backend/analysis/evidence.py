@@ -49,7 +49,7 @@ def case_detail(store: Store, tid: str, row: dict, limit: int) -> str:
     return _clip("\n".join(parts), limit)
 
 
-def _median(values):
+def median(values):
     values = sorted(v for v in values if v is not None)
     return values[(len(values) - 1) // 2] if values else None
 
@@ -67,8 +67,8 @@ def model_stats(rows: list[dict]) -> dict:
         "assessed": assessed,
         "rate": f"{100 * passed / assessed:.1f}%" if assessed else "—",
         "dimensions": dimensions,
-        "total_p50_ms": _median([s[2] for s in samples]),
-        "first_text_p50_ms": _median([s[1] for s in samples]),
+        "total_p50_ms": median([s[2] for s in samples]),
+        "first_text_p50_ms": median([s[1] for s in samples]),
     }
 
 

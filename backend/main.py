@@ -24,6 +24,7 @@ from .engine.sections import DEFAULT_SECTIONS, SECTIONS, describe
 from .llm.config import ProviderStore
 from .llm.routes import router as settings_router
 from .provider import Provider, list_models
+from .scorecard import build as build_scorecard
 from .store import DetailTooLarge, Store, scrubber
 
 
@@ -278,6 +279,14 @@ def task(tid: str):
 def stop(tid: str):
     app.state.workers.stop(tid)
     return task(tid)
+
+
+@app.get("/api/tasks/{tid}/scorecard/{index}")
+def scorecard(tid: str, index: int):
+    snapshot = task(tid)
+    if not 0 <= index < len(snapshot["models"]):
+        raise HTTPException(404, "模型不存在")
+    return build_scorecard(app.state.store, snapshot, index)
 
 
 @app.get("/api/tasks/{tid}/cases/{index}/{seq}")

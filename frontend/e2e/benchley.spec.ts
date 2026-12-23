@@ -121,7 +121,7 @@ test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ pa
   await expect(page.getByRole('checkbox', { name: /稳定性并发/ })).not.toBeChecked()
 })
 
-test('默认同步运行七大板块', async ({ page }) => {
+test('默认同步运行七大板块', async ({ page }, testInfo) => {
   await dismissPrompt(page)
   await configure(page, '默认同步')
   await page.getByRole('button', { name: '测试连接' }).click()
@@ -143,8 +143,27 @@ test('默认同步运行七大板块', async ({ page }) => {
   await page.getByRole('button', { name: '参数对齐' }).click()
   await expect(page.getByText('本次未选择参数对齐测试')).toBeVisible()
   await page.getByRole('button', { name: '测试汇总' }).click()
-  for (const name of ['身份真实性', '缓存命中率'])
-    await expect(page.getByRole('row', { name: new RegExp(name) })).toBeVisible()
+  await expect(page.getByLabel('评分总览')).toContainText('可靠性')
+  for (const name of ['检测项', '身份真实性', '缓存命中率', '请求与用量'])
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '参数对齐测试' })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('summary.png'), fullPage: true })
+
+  // 检测项可直接打开用例详情，关闭后焦点回到原位置。
+  const check = page.getByRole('button', { name: /图片识别/ })
+  await check.click()
+  await expect(drawer.getByText('请求记录')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(check).toBeFocused()
+
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await page.screenshot({ path: testInfo.outputPath('summary-dark.png'), fullPage: true })
+  await page.setViewportSize({ width: 375, height: 812 })
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  expect(overflow).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('summary-mobile.png'), fullPage: true })
 })
 
 for (const scenario of [
@@ -199,9 +218,17 @@ for (const scenario of [
     await expect(firstCase).toBeFocused()
 
     await page.getByRole('button', { name: '测试汇总' }).click()
-    await expect(page.getByText('通过率', { exact: true })).toBeVisible()
-    await expect(page.getByRole('row', { name: /参数对齐测试/ })).toBeVisible()
+    const overview = page.getByLabel('评分总览')
+    await expect(overview).toBeVisible()
+    await expect(page.getByRole('heading', { name: '参数对齐测试' })).toBeVisible()
     await expect(progress).toHaveJSProperty('position', 1, { timeout: 40_000 })
+    // 任务结束后自动从暂定结果切换为最终结论。
+    await expect(overview).toContainText('可靠性')
+    await expect(overview).not.toContainText('暂定')
+    if (scenario.models.length > 1) {
+      await page.getByLabel('查看模型').selectOption('1')
+      await expect(overview).toContainText('可靠性低')
+    }
     await page.reload()
     await expect(progress).toHaveJSProperty('position', 1)
     const history = page.getByRole('navigation').getByRole('link', { name: '历史任务' })

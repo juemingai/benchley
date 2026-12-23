@@ -15,6 +15,7 @@ import {
   type Result,
 } from './api'
 import AnalysisPanel, { Prompt, useAnalysis } from './Analysis'
+import Summary from './Summary'
 import { Button, ErrorNotice, Status, StatusFilter, labels, Busy } from './ui'
 
 function useTask(id: string) {
@@ -233,89 +234,7 @@ function Detail({ id, row, close }: { id: string; row: Row; close: () => void })
   )
 }
 
-const counted = (r: Row) => ['passed', 'failed', 'error'].includes(r.status)
 const finished = (r: Row) => r.requests !== undefined
-function Summary({ rows }: { rows: Row[] }) {
-  const passed = rows.filter((r) => r.status === 'passed').length
-  const assessed = rows.filter(counted).length
-  const ratio = assessed ? ((100 * passed) / assessed).toFixed(1) + '%' : '—'
-  const total = (
-    key:
-      | 'requests'
-      | 'input_tokens'
-      | 'output_tokens'
-      | 'cache_read_input_tokens'
-      | 'cache_creation_input_tokens',
-  ) => (rows.some((r) => r[key] != null) ? num(rows.reduce((v, r) => v + (r[key] ?? 0), 0)) : '—')
-  const withTiming = rows.flatMap((r) => r.latencies ?? [])
-  function median(i: number) {
-    const samples = withTiming
-      .map((entry) => entry[i])
-      .filter((v): v is number => v != null)
-      .sort((a, b) => a - b)
-    return ms(samples[Math.ceil(samples.length / 2) - 1])
-  }
-  return (
-    <>
-      <dl className="metrics">
-        {[
-          ['通过率', ratio],
-          ['通过 / 计分', passed + ' / ' + assessed],
-          ['请求次数', total('requests')],
-          ['输入 Token', total('input_tokens')],
-          ['输出 Token', total('output_tokens')],
-          ['首包 P50', median(0)],
-          ['首字 P50', median(1)],
-          ['总耗时 P50', median(2)],
-          ['缓存写入 Token', total('cache_creation_input_tokens')],
-          ['缓存读取 Token', total('cache_read_input_tokens')],
-        ].map(([title, value]) => (
-          <div key={title}>
-            <dt>{title}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>评测维度</th>
-              <th>已完成</th>
-              <th>通过</th>
-              <th>未通过</th>
-              <th>异常</th>
-              <th>跳过</th>
-              <th>不适用</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...new Set(rows.map((r) => r.dimension))].map((name) => {
-              const group = rows.filter((r) => r.dimension === name)
-              return (
-                <tr key={name}>
-                  <th>{sectionName(name)}</th>
-                  <td>
-                    {group.filter(finished).length} / {group.length}
-                  </td>
-                  {['passed', 'failed', 'error', 'skipped', 'na'].map((s) => (
-                    <td key={s} data-label={labels[s as Row['status']]}>
-                      {group.filter((r) => r.status === s).length}
-                    </td>
-                  ))}
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-      <p className="caption">
-        通过率 = 通过数 ÷（通过数 + 未通过数 + 异常数）。总耗时 P50
-        统计全部成功的生成请求，首包和首字仅统计流式响应。Token 仅汇总上游返回的用量，未提供时显示「—」。
-      </p>
-    </>
-  )
-}
 
 function Cases({ id, rows, align }: { id: string; rows: Row[]; align: boolean }) {
   const [search, setSearch] = useState('')
@@ -419,6 +338,8 @@ export default function Report({ id }: { id: string }) {
   if (!task)
     return error ? <ErrorNotice error={error} retry={reload} /> : <p role="status">正在读取任务…</p>
   const rows = task.cases.filter((r) => r.model === model)
+  const openCase = (m: number, seq: number) =>
+    openCited(task.cases.find((c) => c.model === m && c.seq === seq))
   const { config, models, status } = task
   const done = task.cases.filter(finished).length
   const percent = Math.floor((100 * done) / task.cases.length)
@@ -511,14 +432,16 @@ export default function Report({ id }: { id: string }) {
           ))}
         </div>
         {tab === 1 ? (
-          <Summary rows={rows} />
-        ) : tab === 3 ? (
-          <AnalysisPanel
-            id={id}
-            taskStatus={status}
+          <Summary
+            key={model}
+            task={task}
+            model={model}
             analysis={analysis}
-            open={(m, seq) => openCited(task.cases.find((c) => c.model === m && c.seq === seq))}
+            openCase={openCase}
+            openAnalysis={() => switchTab(3)}
           />
+        ) : tab === 3 ? (
+          <AnalysisPanel id={id} taskStatus={status} analysis={analysis} open={openCase} />
         ) : (
           <Cases key={model + '-' + tab} id={id} rows={rows} align={tab === 2} />
         )}
