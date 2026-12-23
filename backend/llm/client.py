@@ -39,6 +39,40 @@ def auth_headers(format: str, auth: str, key: str, extra: dict) -> dict:
     return {**extra, **headers}
 
 
+class _SSEWithoutComments(httpx2.AsyncByteStream):
+    """去掉 SSE 注释行。中转站常用它保活，但 google-genai 会把它当作 JSON 解析而失败。"""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __aiter__(self):
+        pending = b""
+        async for chunk in self.inner:
+            *lines, pending = (pending + chunk).split(b"\n")
+            kept = b"".join(line + b"\n" for line in lines if not line.startswith(b":"))
+            if kept:
+                yield kept
+        if pending and not pending.startswith(b":"):
+            yield pending
+
+    async def aclose(self):
+        await self.inner.aclose()
+
+
+class _GeminiTransport(httpx2.AsyncBaseTransport):
+    def __init__(self, inner: httpx2.AsyncBaseTransport):
+        self.inner = inner
+
+    async def handle_async_request(self, request):
+        response = await self.inner.handle_async_request(request)
+        if response.headers.get("content-type", "").startswith("text/event-stream"):
+            response.stream = _SSEWithoutComments(response.stream)
+        return response
+
+    async def aclose(self):
+        await self.inner.aclose()
+
+
 def make_http_client(reader, transport: httpx2.AsyncBaseTransport | None = None) -> httpx2.AsyncClient:
     """解读请求专用的客户端。SDK 不会关闭外部传入的客户端，由调用方负责。"""
     headers = auth_headers(reader.format, reader.auth, reader.api_key, reader.headers)
@@ -47,7 +81,11 @@ def make_http_client(reader, transport: httpx2.AsyncBaseTransport | None = None)
         for name in _STRIPPED:
             request.headers.pop(name, None)
         request.headers.update(headers)
+        if reader.format == "gemini":
+            request.headers["accept-encoding"] = "identity"  # 过滤注释行需要未压缩的响应
 
+    if reader.format == "gemini":
+        transport = _GeminiTransport(transport or httpx2.AsyncHTTPTransport(trust_env=False))
     return httpx2.AsyncClient(
         timeout=httpx2.Timeout(600, connect=10),
         trust_env=False,

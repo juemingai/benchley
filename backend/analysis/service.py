@@ -27,6 +27,8 @@ def upstream_message(error: Exception) -> str:
     if isinstance(body, dict) and isinstance(body.get("error"), dict):
         body = body["error"]
     message = body.get("message") if isinstance(body, dict) else None
+    if body is None and isinstance(error, exceptions.ModelAPIError):
+        message = error.message  # 没有 HTTP 错误响应时，说明来自 SDK（超时、解析失败等）。
     return message.strip() if isinstance(message, str) else ""
 
 
@@ -48,7 +50,7 @@ def explain(error: Exception) -> str:
         }.get(status, "模型服务拒绝了请求，请检查 API 格式、模型名称和推理等级")
         return f"{reason}（HTTP {status}）"
     if isinstance(error, exceptions.ModelAPIError):
-        return "连接模型服务失败，请检查接口地址和网络"
+        return "与模型服务通信失败，请检查接口地址、网络和 API 格式"
     if isinstance(error, ValueError):
         return str(error)
     return f"解读失败（{type(error).__name__}）"
@@ -129,7 +131,7 @@ class AnalysisService:
         except Exception as error:
             # 先脱敏再截断，避免截断后的半段密钥匹配不到。
             detail = clean(upstream_message(error))[:300]
-            message = clean(explain(error)) + (f"。上游返回：{detail}" if detail else "")
+            message = clean(explain(error)) + (f"。详情：{detail}" if detail else "")
             logging.warning("任务 %s 解读失败（%s）：%s", tid, type(error).__name__, message)
             self._update(tid, status="failed", progress="", error=message)
 

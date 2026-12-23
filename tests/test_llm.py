@@ -145,3 +145,30 @@ def test_requests_carry_only_configured_credentials(format, auth, header, monkey
     assert [h for h in ("authorization", "x-api-key", "x-goog-api-key") if h in sent] == [header]
     assert "from-environment" not in str(dict(sent))
     assert format == "anthropic" or "high" in seen[0].content.decode().lower()
+
+
+@pytest.mark.parametrize("chunk_size", [1, 7, 4096])
+def test_gemini_stream_survives_keepalive_comments(chunk_size):
+    from pydantic_ai import Agent
+
+    event = '{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}'
+    data = f": keep-alive\n\n:\r\n\r\ndata: {event}\n\n:\n\n".encode()
+
+    async def body():
+        for i in range(0, len(data), chunk_size):
+            yield data[i : i + chunk_size]
+
+    transport = httpx2.MockTransport(
+        lambda _: httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body())
+    )
+    reader = Reader("gemini", "https://a.test", "bearer", ModelSetting(id="m"), "p", None, "k")
+
+    async def drain(ctx, events):
+        async for _ in events:
+            pass
+
+    async def run():
+        async with make_http_client(reader, transport) as client:
+            return await Agent(build_model(reader, client)).run("hi", event_stream_handler=drain)
+
+    assert asyncio.run(run()).output == "ok"

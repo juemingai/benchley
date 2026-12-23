@@ -178,5 +178,5 @@ def test_upstream_reason_is_shown_without_secrets(client, monkeypatch, caplog):
     tid = make_task()
     client.post(f"/api/tasks/{tid}/analysis", json={})
     error = wait(client, tid)["error"]
-    assert "HTTP 400" in error and "上游返回：not supported for model" in error
+    assert "HTTP 400" in error and "详情：not supported for model" in error
     assert KEY not in error and KEY not in caplog.text
