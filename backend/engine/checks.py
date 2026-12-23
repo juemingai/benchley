@@ -28,6 +28,7 @@ class RunResult:
     kind: str = ""  # 实际生效的用例类型（按模型规则解析后）
     expect: str = ""
     request: dict = field(default_factory=dict)
+    attempt: list | None = None  # 单轮用例得出结论的请求：[轮次, 重试序号]
     stream: bool = False
     stream_error: str | None = None
     status_code: int | None = None

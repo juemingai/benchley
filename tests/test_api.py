@@ -10,6 +10,8 @@ from backend import engine, main
 from backend.engine.sections import DEFAULT_SECTIONS, PARAM
 from tests.mock_provider import MODELS, TOKEN, serve
 
+CHANNEL = "claude-subscription"
+
 
 @pytest.fixture(scope="module")
 def upstream():
@@ -114,13 +116,17 @@ def test_flow(config, host, auth, protocol, path, streaming, monkeypatch):
     with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         assert client.get("/api/health").json() == {"status": "ok"}
         session = connect(client, config)
-        payload = dict(session, models=list(MODELS), sections=[PARAM], stream=streaming)
+        payload = dict(session, models=list(MODELS), sections=[PARAM], stream=streaming, channel=CHANNEL)
         assert client.post("/api/tasks", json=payload).status_code == 400
         listing = client.post("/api/models", json=session).json()
         assert listing["models"] == list(MODELS)
+        assert {c["id"]: c["models"] for c in listing["channels"]} == {
+            "aws-bedrock": [],
+            "claude-subscription": ["claude-opus-5-6"],
+        }
         assert {s["name"]: s["total"] for s in listing["sections"] if s["total"]} == {PARAM: 1}
         for invalid in (["missing"], [MODELS[0]] * 2):
-            assert client.post("/api/tasks", json=dict(session, models=invalid)).status_code == 400
+            assert client.post("/api/tasks", json=payload | {"models": invalid}).status_code == 400
         create = client.post("/api/tasks", json=payload)
         assert create.status_code == 201
         assert client.post("/api/tasks", json=payload).status_code == 409
@@ -180,7 +186,7 @@ def test_connection_guard(config):
         for change in ({"api_key": "other"}, {"base_url": "http://127.0.0.1"}, {"headers": {}}):
             changed = dict(session, config=config | change)
             assert client.post("/api/models", json=changed).status_code == 409
-            assert client.post("/api/tasks", json=dict(changed, models=[MODELS[0]])).status_code == 409
+            assert client.post("/api/tasks", json=dict(changed, models=[MODELS[0]], channel=CHANNEL)).status_code == 409
         main.app.state.connections[session["token"]]["expires"] = 0
         assert client.post("/api/models", json=session).status_code == 409
 
@@ -339,17 +345,20 @@ def test_task_options(config, monkeypatch):
         sections = client.post("/api/models", json=session).json()["sections"]
         assert [s["name"] for s in sections if s["default"]] == list(DEFAULT_SECTIONS)
         assert all(s["description"] and s["applicable"] for s in sections)
-        payload = dict(session, models=[MODELS[0]])
+        payload = dict(session, models=[MODELS[0]], channel=CHANNEL)
         for invalid in (
+            {"channel": None},
+            {"channel": "vertex"},
             {"sections": []},
             {"sections": ["未知"]},
             {"sections": [PARAM] * 2},
             {"repeat": 2},
         ):
             assert client.post("/api/tasks", json=payload | invalid).status_code == 422
+        assert client.post("/api/tasks", json=dict(session, models=[MODELS[0]])).status_code == 422
         # 不传选项时采用七大板块、同步、1 轮。
         assert client.post("/api/tasks", json=payload).status_code == 201
-        assert started["options"] == dict(sections=list(DEFAULT_SECTIONS), stream=False, repeat=1)
+        assert started["options"] == dict(sections=list(DEFAULT_SECTIONS), stream=False, repeat=1, channel=CHANNEL)
         assert len(started["specs"]) == 43
 
 
@@ -358,7 +367,7 @@ def test_inapplicable_sections_are_rejected(config):
     with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         session = connect(client, config)
         client.post("/api/models", json=session)
-        payload = dict(session, models=[MODELS[0]], sections=["缓存命中率"])
+        payload = dict(session, models=[MODELS[0]], sections=["缓存命中率"], channel=CHANNEL)
         response = client.post("/api/tasks", json=payload)
         assert response.status_code == 400 and "不适用" in response.text
 
@@ -369,7 +378,7 @@ def test_selected_sections_keep_case_indices(config, tmp_path, monkeypatch):
     with TestClient(main.app, base_url="http://127.0.0.1:8000") as client:
         session = connect(client, config)
         client.post("/api/models", json=session)
-        payload = dict(session, models=[MODELS[0]], sections=["渠道真伪"])
+        payload = dict(session, models=[MODELS[0]], sections=["渠道真伪"], channel=CHANNEL)
         task = "/api/tasks/" + client.post("/api/tasks", json=payload).json()["id"]
         rows = client.get(task).json()["cases"]
         assert {r["dimension"] for r in rows} == {"渠道真伪"}

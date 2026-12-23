@@ -20,7 +20,15 @@ import gpt from '@lobehub/icons-static-svg/icons/openai.svg'
 import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg'
 import { Button, ErrorNotice, History } from './ui'
 import { TestOptions } from './TestOptions'
-import { api, protocols, authTypes, type Config, type RunOptions, type Section } from './api'
+import {
+  api,
+  protocols,
+  authTypes,
+  type Channel,
+  type Config,
+  type RunOptions,
+  type Section,
+} from './api'
 
 const families = [
   { title: 'Claude', by: 'Anthropic', icon: claude },
@@ -37,7 +45,7 @@ const initial: Config & { api_key: string } = {
   auth: 'bearer',
   effort: 'auto',
 }
-type Listing = { models: string[]; sections: Section[] }
+type Listing = { models: string[]; sections: Section[]; channels: Channel[] }
 const defaults = (sections: Section[]): RunOptions => ({
   sections: sections.filter((s) => s.default && s.applicable).map((s) => s.name),
   stream: false,
@@ -433,10 +441,11 @@ export default function Wizard() {
               options && (
                 <TestOptions
                   sections={listing.sections}
+                  channels={listing.channels}
                   value={options}
-                  models={selected.length}
+                  models={selected}
                   onChange={setOptions}
-                  onReset={() => setOptions(defaults(listing.sections))}
+                  onReset={() => setOptions({ ...defaults(listing.sections), channel: options.channel })}
                 />
               )
             )}
@@ -449,7 +458,9 @@ export default function Wizard() {
               <Button
                 type="submit"
                 disabled={
-                  busy || (step === 2 && !selected.length) || (step === 3 && !options?.sections.length)
+                  busy ||
+                  (step === 2 && !selected.length) ||
+                  (step === 3 && !(options?.sections.length && options.channel))
                 }
               >
                 {busy ? (

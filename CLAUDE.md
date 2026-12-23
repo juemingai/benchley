@@ -35,7 +35,7 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 ### 用例与协议
 
 - 用例以 Anthropic Messages 格式定义在 `engine/cases.py` 和 `engine/core_cases.py`（数字指纹、安全基线、结构校验等），由 `engine/__init__.py` 合并为 `CASES`。
-- `engine/sections.py` 把用例归入七大板块或可选的「参数验证」（界面显示为「参数对齐测试」）。创建任务时的 `sections`、`stream`、`repeat` 写入任务配置，`catalog` 与 `run_task` 必须用同一份 `sections`，否则用例序号会错位。新用例默认归入「参数验证」，属于板块的需登记到 `CHECK_SECTIONS`。
+- `engine/sections.py` 把用例归入七大板块或可选的「参数验证」（界面显示为「参数对齐测试」）。创建任务时的 `channel`、`sections`、`stream`、`repeat` 写入任务配置，`catalog` 与 `run_task` 必须用同一份 `sections`，否则用例序号会错位。新用例默认归入「参数验证」，属于板块的需登记到 `CHECK_SECTIONS`。
 - `REPEAT_KEYS` 中的用例按 `repeat` 连跑，至少 90% 的轮次通过才算通过。
 - `kind` 取 positive、negative 或 probe。设置了 `rule=` 的用例按 `MODEL_RULES` 和 `detect_family(model)` 动态决定类型，无法识别型号时作为 probe，不计分。
 - 单轮用例通过 `body` 和 `check` 构造请求并判分，由 `checks.judge` 处理。多轮或专项用例（缓存、并发、渠道真伪等）使用 `custom(ctx, r)`，通过 `ctx.record_round` 记录每轮，并自行写入 `r.issues`。
@@ -53,6 +53,12 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 - `backend/scorecard.py` 为 `GET /api/tasks/{tid}/scorecard/{index}` 生成单个模型的评分卡，实时读取用例详情，不写数据库，因此旧任务也能使用。单个详情损坏时退回到数据库中的摘要。
 - 检测项及说明来自 `sections.py` 的 `CHECK_SECTIONS`，每项 10 分。多次采样的用例按 `_RATIOS` 指定的指标计分，重复执行按 `metrics["逐轮结论"]` 逐轮计分。缓存与归因卡同样按中文指标名取值，修改 `r.metrics` 的键名时需同步修改这里。
 
+### 参数对齐
+
+- `backend/alignment/` 为 `GET /api/tasks/{tid}/alignment/{index}` 生成对齐结果，与评分卡一样实时读取详情，不写数据库。`build` 以任务的 `channel` 加同型号基线为主基线，另一渠道的同型号基线只作参考行，`classify` 得出 7 种结论（见 `CONCLUSIONS`）。没有 `channel` 的旧任务依次尝试 Bedrock 和订阅号。
+- 只纳入单次请求、参数明确的用例。详情中的 `attempt`（轮次与重试序号）指向用于判定的请求，旧详情没有该字段时取最后一次请求。
+- 基线来自 `testing-anthropic-messages-compat` 技能。更新时把对齐格式的 JSON 原样复制到 `baselines/`，确认不含密钥，核对 `BEDROCK_UNSUPPORTED`，再运行 `tests/test_alignment.py`。`openrouter-*.json` 不是对齐格式，不要复制。基线按用例 `key` 匹配，修改 `key` 会使该用例无法对比。
+
 ### 报告解读
 
 - `backend/llm/`：设置页接入的解读模型。`config.py` 负责校验和存储（`text_providers` 表，Key 与请求头经 `crypto.Vault` 加密），已保存的凭据只在格式和地址来源未变时沿用。写接口一律用 POST，因为同源校验只作用于 POST。
@@ -63,5 +69,5 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 ### 前端
 
 - `frontend/src` 不使用路由库，`main.tsx` 根据 `location.hash` 切换页面：`#history`、`#settings`、`#task/<32 位 hex>`，其余显示新建任务向导。`Report` 懒加载。
-- `api.ts` 封装所有后端调用。`Wizard.tsx` 负责连接、选择模型和启动任务，`TestOptions.tsx` 负责选择测试项目、响应方式和重复轮数，`Report.tsx` 订阅 SSE 并展示参数对齐和用例详情，`Summary.tsx` 展示评分卡，`Analysis.tsx` 负责解读弹窗与解读标签。`Settings.tsx` 管理解读模型。
+- `api.ts` 封装所有后端调用。`Wizard.tsx` 负责连接、选择模型和启动任务，`TestOptions.tsx` 负责选择模型渠道、测试项目、响应方式和重复轮数，`Report.tsx` 订阅 SSE 并展示用例明细和详情，`Summary.tsx` 展示评分卡，`Alignment.tsx` 展示参数对齐，两者共用 `useReport.ts` 在任务运行时刷新，`Analysis.tsx` 负责解读弹窗与解读标签。`Settings.tsx` 管理解读模型。
 - 构建产物 `frontend/dist/` 由 FastAPI 在 `/` 托管，修改前端后需重新 build，后端才能提供新版本。

@@ -7,14 +7,15 @@ import {
   fmtDate,
   ms,
   num,
+  channels,
   protocols,
   sectionName,
-  PARAM_SECTION,
   type Row,
   type Snapshot,
   type Result,
 } from './api'
 import AnalysisPanel, { Prompt, useAnalysis } from './Analysis'
+import Alignment from './Alignment'
 import Summary from './Summary'
 import { Button, ErrorNotice, Status, StatusFilter, labels, Busy } from './ui'
 
@@ -236,15 +237,12 @@ function Detail({ id, row, close }: { id: string; row: Row; close: () => void })
 
 const finished = (r: Row) => r.requests !== undefined
 
-function Cases({ id, rows, align }: { id: string; rows: Row[]; align: boolean }) {
+function Cases({ id, rows }: { id: string; rows: Row[] }) {
   const [search, setSearch] = useState('')
   const [state, setState] = useState('')
   const [opened, open] = useState<Row>()
-  if (align && !rows.some((r) => r.dimension === PARAM_SECTION))
-    return <div className="empty">本次未选择参数对齐测试</div>
   const cases = rows.filter(
     (r) =>
-      (!align || r.dimension === PARAM_SECTION) &&
       (!state || r.status === state) &&
       [r.param, r.id, r.title, r.group, r.dimension]
         .join(' ')
@@ -274,38 +272,26 @@ function Cases({ id, rows, align }: { id: string; rows: Row[]; align: boolean })
       </div>
       <div className="case-table">
         <div className="case-head">
-          <span>
-            {align ? '参数 / 用例' : '测试用例'} · {cases.length}
-          </span>
-          <span>{align ? '预期' : '状态'}</span>
-          <span>{align ? '实测' : '耗时'}</span>
-          <span>{align ? '判定说明' : 'Token（入 / 出）'}</span>
+          <span>测试用例 · {cases.length}</span>
+          <span>状态</span>
+          <span>耗时</span>
+          <span>Token（入 / 出）</span>
         </div>
         {!cases.length && <div className="empty">没有符合条件的用例</div>}
         {cases.map((row) => (
           <button className="case-row" key={row.key} disabled={!finished(row)} onClick={() => open(row)}>
             <span>
-              <b>{align ? row.param || row.group : row.title}</b>
+              <b>{row.title}</b>
               <small>
-                {row.id} · {align ? row.title : row.group}
+                {row.id} · {row.group}
               </small>
             </span>
-            {align ? (
-              <>
-                <span>{row.expected || '—'}</span>
-                <Status state={row.status} />
-                <span className="note">{row.note || '—'}</span>
-              </>
-            ) : (
-              <>
-                <Status state={row.status} />
-                <span>{ms(row.duration_ms)}</span>
-                <span className="token-cell">
-                  <span>Token 入 / 出　</span>
-                  {num(row.input_tokens)} / {num(row.output_tokens)}
-                </span>
-              </>
-            )}
+            <Status state={row.status} />
+            <span>{ms(row.duration_ms)}</span>
+            <span className="token-cell">
+              <span>Token 入 / 出　</span>
+              {num(row.input_tokens)} / {num(row.output_tokens)}
+            </span>
             {finished(row) && <ChevronRight size={16} />}
           </button>
         ))}
@@ -396,6 +382,7 @@ export default function Report({ id }: { id: string }) {
               官网: config.website || '未填写',
               认证字段: authTypes[config.auth],
               推理等级: config.effort,
+              模型渠道: config.channel ? channels[config.channel] : '未选择',
               测试项目: config.sections?.map(sectionName).join('、') ?? '全部项目',
               响应方式: (config.stream ?? true) ? '流式' : '同步',
               重复轮数: (config.repeat ?? 1) + ' 轮',
@@ -442,8 +429,10 @@ export default function Report({ id }: { id: string }) {
           />
         ) : tab === 3 ? (
           <AnalysisPanel id={id} taskStatus={status} analysis={analysis} open={openCase} />
+        ) : tab === 2 ? (
+          <Alignment key={model} task={task} model={model} openCase={openCase} />
         ) : (
-          <Cases key={model + '-' + tab} id={id} rows={rows} align={tab === 2} />
+          <Cases key={model} id={id} rows={rows} />
         )}
       </div>
       {cited && <Detail id={id} row={cited} close={() => openCited(undefined)} />}

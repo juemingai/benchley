@@ -6,6 +6,7 @@ const key = 'benchley-demo'
 const normal = 'claude-sonnet-4-6'
 const cut = 'claude-test-cut'
 const nonStream = 'claude-test-json'
+const opus = 'claude-opus-5-6'
 
 // 任务完成时的解读提醒会遮挡页面，与解读无关的用例直接关闭。
 const dismissPrompt = (page: Page) =>
@@ -23,6 +24,9 @@ async function configure(page: Page, provider: string) {
   await expect(page.getByLabel('上游格式')).toHaveValue('anthropic')
   await expect(page.getByLabel('认证字段')).toHaveValue('bearer')
 }
+
+const chooseChannel = (page: Page, name = /Claude 订阅号/) =>
+  page.getByRole('group', { name: '模型渠道' }).getByRole('radio', { name }).check()
 
 test('桌面主导航位于内容左侧，切换任务页面时更新选中项', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
@@ -100,6 +104,11 @@ test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ pa
   await expect(page.getByText(/检查平台是否支持、是否真正生效/)).toBeVisible()
   await expect(page.getByRole('radio', { name: /^同步/ })).toBeChecked()
   await expect(page.getByRole('radio', { name: /^1 轮/ })).toBeChecked()
+  // 渠道没有默认值，选择后才能开始测试。
+  await expect(page.getByText('请先选择被测模型的渠道')).toBeVisible()
+  await expect(start).toBeDisabled()
+  await chooseChannel(page)
+  await expect(start).toBeEnabled()
   await expect(page.getByText('每个模型运行 43 条用例')).toBeVisible()
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -109,10 +118,12 @@ test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ pa
   await page.getByRole('button', { name: '全选' }).click()
   await expect(align).toBeChecked()
   await expect(page.getByText('每个模型运行 167 条用例')).toBeVisible()
+  await expect(page.getByText(`${normal} 没有「Claude 订阅号」基线`)).toBeVisible()
   for (const box of await page.getByRole('checkbox').all()) await box.uncheck()
   await expect(start).toBeDisabled()
   await page.getByRole('button', { name: '恢复默认' }).click()
   await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(7)
+  await expect(page.getByRole('radio', { name: /Claude 订阅号/ })).toBeChecked()
   await expect(start).toBeEnabled()
   // 返回修改模型后保留已选项目。
   await page.getByRole('checkbox', { name: /稳定性并发/ }).uncheck()
@@ -128,6 +139,7 @@ test('默认同步运行七大板块', async ({ page }, testInfo) => {
   await page.getByRole('button', { name: '获取模型列表' }).click()
   await page.getByRole('checkbox', { name: normal }).check()
   await page.getByRole('button', { name: '下一步' }).click()
+  await chooseChannel(page)
   await page.getByRole('button', { name: '开始测试' }).click()
   const progress = page.getByRole('progressbar', { name: '整体评测进度' })
   await expect(progress).toHaveAttribute('max', '43')
@@ -159,10 +171,12 @@ test('默认同步运行七大板块', async ({ page }, testInfo) => {
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
   await page.screenshot({ path: testInfo.outputPath('summary-dark.png'), fullPage: true })
   await page.setViewportSize({ width: 375, height: 812 })
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  )
-  expect(overflow).toBe(0)
+  // 缩小窗口后的第一帧可能尚未按新宽度排版，等布局稳定后再判断。
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    )
+    .toBe(0)
   await page.screenshot({ path: testInfo.outputPath('summary-mobile.png'), fullPage: true })
 })
 
@@ -192,6 +206,7 @@ for (const scenario of [
       await page.getByRole('checkbox', { name: model }).check()
     }
     await page.getByRole('button', { name: '下一步' }).click()
+    await chooseChannel(page)
     await page.getByRole('button', { name: '全选' }).click()
     await page.getByRole('radio', { name: /^流式/ }).check()
     const progressStream = page.waitForRequest((req) => req.resourceType() === 'eventsource')
@@ -253,6 +268,76 @@ for (const scenario of [
     }
   })
 }
+
+test('参数对齐按所选渠道的基线逐项对比', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await dismissPrompt(page)
+  await configure(page, '对齐平台')
+  await page.getByRole('button', { name: '测试连接' }).click()
+  await page.getByRole('button', { name: '获取模型列表' }).click()
+  await page.getByRole('checkbox', { name: opus }).check()
+  await page.getByRole('button', { name: '下一步' }).click()
+  for (const box of await page.getByRole('checkbox').all()) await box.uncheck()
+  await page.getByRole('checkbox', { name: /参数对齐测试/ }).check()
+  await chooseChannel(page, /Amazon Bedrock/)
+  await expect(page.getByText(`${opus} 没有「Amazon Bedrock」基线`)).toBeVisible()
+  await chooseChannel(page)
+  await expect(page.getByText(/没有.*基线，参数对齐将无法对比/)).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('channel.png'), fullPage: true })
+  await page.getByRole('button', { name: '开始测试' }).click()
+  const progress = page.getByRole('progressbar', { name: '整体评测进度' })
+  await expect(progress).toHaveJSProperty('position', 1, { timeout: 40_000 })
+  await page.getByText('测试配置').click()
+  await expect(page.getByText('Claude 订阅号', { exact: true })).toBeVisible()
+  await page.getByText('测试配置').click()
+
+  await page.getByRole('button', { name: '参数对齐' }).click()
+  await expect(page.getByText(/主基线：Claude 订阅号（claude-opus-5-6/)).toBeVisible()
+  await expect(page.getByRole('list', { name: '对齐结论统计' }).getByRole('listitem')).toHaveCount(7)
+  const table = page.getByRole('region', { name: '参数对齐明细' })
+  const groups = table.locator('tbody')
+  await expect(page.getByText(/显示 (\d+) \/ \1 个用例/)).toBeVisible()
+  const total = await groups.count()
+  expect(total).toBeGreaterThan(100)
+  await page.screenshot({ path: testInfo.outputPath('align.png'), fullPage: true })
+
+  await page.getByLabel('对齐结论', { exact: true }).selectOption({ label: '③ 基线报错 · 平台 200' })
+  await expect(groups.first().locator('.aligned.fail')).toContainText('③ 基线报错')
+  expect(await groups.count()).toBeLessThan(total)
+  await page.getByLabel('对齐结论', { exact: true }).selectOption('')
+  await page.getByLabel('参数', { exact: true }).selectOption('system')
+  await expect(groups.first().locator('code').first()).toContainText('system')
+  await page.getByLabel('参数', { exact: true }).selectOption('')
+  await page.getByLabel('搜索参数对齐').fill('业务问答')
+  await expect(groups).toHaveCount(1)
+  await expect(groups.locator('tr')).toHaveCount(2)
+  const entry = groups.getByRole('button', { name: 'AN-BASIC-001' })
+  await entry.click()
+  await expect(page.getByRole('dialog').getByText('请求记录')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(entry).toBeFocused()
+  await page.getByLabel('搜索参数对齐').fill('不存在的内容')
+  await expect(page.getByText('没有符合条件的用例')).toBeVisible()
+  await page.getByLabel('搜索参数对齐').fill('')
+
+  // 表头在表格容器内吸顶，页面本身不横向滚动。
+  await table.evaluate((el) => el.scrollTo(300, 900))
+  const offset = () =>
+    table.evaluate((el) => {
+      const head = el.querySelector('thead th')!.getBoundingClientRect()
+      const box = el.getBoundingClientRect()
+      return Math.round(Math.max(Math.abs(head.top - box.top), Math.abs(head.left - box.left)))
+    })
+  expect(await offset()).toBeLessThanOrEqual(1)
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  await table.evaluate((el) => el.scrollTo(0, 0))
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await page.screenshot({ path: testInfo.outputPath('align-dark.png'), fullPage: true })
+  await page.setViewportSize({ width: 375, height: 812 })
+  await expect.poll(overflow).toBe(0)
+  await page.screenshot({ path: testInfo.outputPath('align-mobile.png'), fullPage: true })
+})
 
 test('详情区分截断预览与仅保留摘要的重试', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
@@ -344,6 +429,7 @@ test('接入解读模型，任务完成后生成、查看并下载解读报告',
   await page.getByRole('button', { name: '获取模型列表' }).click()
   await page.getByRole('checkbox', { name: normal }).check()
   await page.getByRole('button', { name: '下一步' }).click()
+  await chooseChannel(page)
   for (const box of await page.getByRole('checkbox').all()) await box.uncheck()
   await page.getByRole('checkbox', { name: /协议一致性/ }).check()
   await page.getByRole('button', { name: '开始测试' }).click()

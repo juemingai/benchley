@@ -177,6 +177,7 @@ def _single(ctx, r):
     res = ctx.send(body, c.method, path, headers=c.headers, raw_body=c.raw_body)
     ctx.dependency.observe(res, r.kind != NEGATIVE)
     r.request = res["request"]
+    r.attempt = [res["round"], res["retry"]]
     r.status_code = res["status"]
     r.retries = res["retry"]
     r.headers = res["headers"]
@@ -246,6 +247,7 @@ def _record(r, attempts, usage):
         "duration_ms": r.latency_ms,
         **usage,
         "attempts": attempts,
+        "attempt": r.attempt,
         "metrics": r.metrics,
         "detail_rows": r.detail_rows,
         "issues": [{"level": level, "message": reason} for level, reason in r.issues],

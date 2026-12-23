@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Check, ChevronRight, Minus, Sparkles, TriangleAlert, X } from 'lucide-react'
 import {
-  api,
   fmtDate,
   ms,
   num,
@@ -16,6 +15,7 @@ import {
 } from './api'
 import type { useAnalysis } from './Analysis'
 import { Button, ErrorNotice } from './ui'
+import { useReport } from './useReport'
 
 const REFRESH_MS = 2000
 const stateNames: Record<CheckState, string> = {
@@ -25,38 +25,6 @@ const stateNames: Record<CheckState, string> = {
   na: '不计分',
 }
 const icons = { pass: Check, partial: TriangleAlert, fail: X, na: Minus }
-const finished = (r: Row) => r.requests !== undefined
-
-/** 运行中随完成进度刷新，两次请求至少间隔 2 秒，刷新时保留上一次的内容。 */
-function useScorecard(task: Snapshot, model: number, done: number) {
-  const [data, setData] = useState<Scorecard>()
-  const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
-  const last = useRef(0)
-  const { id, status } = task
-  useEffect(() => {
-    const abort = new AbortController()
-    const timer = window.setTimeout(
-      () => {
-        last.current = Date.now()
-        api<Scorecard>('tasks/' + id + '/scorecard/' + model, undefined, abort.signal)
-          .then((next) => {
-            setData(next)
-            setError('')
-          })
-          .catch((e) => {
-            if (!abort.signal.aborted) setError(e.message)
-          })
-      },
-      Math.max(0, last.current + REFRESH_MS - Date.now()),
-    )
-    return () => {
-      clearTimeout(timer)
-      abort.abort()
-    }
-  }, [id, model, status, done, retry])
-  return { data, error, reload: () => setRetry(retry + 1) }
-}
 
 function StateIcon({ state }: { state: CheckState }) {
   const Icon = icons[state]
@@ -336,7 +304,7 @@ export default function Summary({
   openAnalysis: () => void
 }) {
   const rows = task.cases.filter((r) => r.model === model)
-  const { data: card, error, reload } = useScorecard(task, model, rows.filter(finished).length)
+  const { data: card, error, reload } = useReport<Scorecard>('scorecard', task, model, REFRESH_MS)
   if (!card)
     return error ? (
       <ErrorNotice error={error} retry={reload} />
