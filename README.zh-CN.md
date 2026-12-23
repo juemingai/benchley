@@ -55,9 +55,9 @@ Benchley（同卷）是一款可以在本机或服务器部署的模型 API 评�
 
 | 上游格式 | 生成接口 | 默认七大板块 | 含参数对齐 |
 | --- | --- | ---: | ---: |
-| Anthropic Messages（默认） | `/v1/messages` | 43 | 180 |
-| OpenAI Chat Completions | `/v1/chat/completions` | 15 | 77 |
-| OpenAI Responses API | `/v1/responses` | 15 | 78 |
+| Anthropic Messages（默认） | `/v1/messages` | 43 | 167 |
+| OpenAI Chat Completions | `/v1/chat/completions` | 15 | 70 |
+| OpenAI Responses API | `/v1/responses` | 15 | 71 |
 
 | 测试项目 | 检查内容 |
 | --- | --- |
@@ -70,9 +70,9 @@ Benchley（同卷）是一款可以在本机或服务器部署的模型 API 评�
 | 缓存命中率 | 5 分钟和 1 小时缓存、自动缓存、混合 TTL、计费归类 |
 | 参数对齐测试（可选） | 逐个发送参数的正确值和错误值，检查是否支持、是否生效、非法值是否按规范报错 |
 
-- [评测引擎](./backend/engine/)改编自 `testing-anthropic-messages-compat` 的脚本和 181 条用例。默认排除一条百万 Token 的超大上下文用例。两种 OpenAI 格式按等价能力映射，其余条目标为「不适用」，不会发起请求。
+- [评测引擎](./backend/engine/)改编自 `testing-anthropic-messages-compat` 的脚本和 168 条用例。默认排除一条百万 Token 的超大上下文用例。两种 OpenAI 格式按等价能力映射，其余条目标为「不适用」，不会发起请求。
 - 数字指纹的题库来自开源项目 KBF（Apache-2.0），见 [NOTICE](./backend/engine/kbf/NOTICE)。未收录的型号会跳过指纹验证。回答不足等无法下结论的情况记为「通过，存在偏差」，需查看判定说明。
-- 生成请求默认使用 `stream: false`，可在创建任务时改为流式。流式专项、延迟测试、安全基线和响应结构校验会按需使用两种方式。流式响应会检查 SSE 内容和结束事件。模型列表、Token 计数等辅助接口使用 JSON，非法 `stream` 和损坏 JSON 的负例保留原始输入。断流会保留已收内容。单次响应上限为 32 MiB，超限记为异常。
+- 生成请求默认使用 `stream: false`，可在创建任务时改为流式。流式专项、延迟测试、安全基线和响应结构校验会按需使用两种方式。流式响应会检查 SSE 内容和结束事件。模型列表接口使用 JSON，非法 `stream` 和损坏 JSON 的负例保留原始输入。断流会保留已收内容。单次响应上限为 32 MiB，超限记为异常。
 - 通过率为通过数除以通过、未通过和异常的总数。跳过、参考项、不适用和中断均不计分。型号无法识别时，依赖型号规则的用例仅记录探测结果。参数预期来自套件规则。总耗时 P50 统计成功的生成请求，首包和首字仅统计流式响应，Token 统计仅包含上游提供的用量。
 
 ## 服务器部署和数据

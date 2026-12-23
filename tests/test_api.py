@@ -128,10 +128,10 @@ def test_flow(config, host, auth, protocol, path, streaming, monkeypatch):
         task = "/api/tasks/" + create.json()["id"]
         snapshot = client.get(task).json()
         assert snapshot["status"] == "completed"
-        assert [case["status"] for case in snapshot["cases"]] == ["passed", "failed", "failed"]
+        assert [case["status"] for case in snapshot["cases"]] == ["passed", "failed", "failed", "passed"]
         assert "attempts" not in snapshot["cases"][0]
         history = client.get("/api/tasks").json()
-        assert history[0]["done"] == history[0]["total"] == 3
+        assert history[0]["done"] == history[0]["total"] == 4
         assert "api_key" not in history[0]["config"]
         assert "headers" not in history[0]["config"]
         result = client.get(task + "/cases/0/0").json()

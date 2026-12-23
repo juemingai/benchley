@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+from ..protocols import LEGACY_API_VERSION
 from . import kbf
 from .cases import (
     DEFAULT_MAX_TOKENS,
@@ -48,12 +49,17 @@ def _kbf_body(ctx, batch) -> dict:
     return body
 
 
+def _kbf_headers(body: dict) -> dict | None:
+    """参考指纹在 temperature=0 下采集。新版本不接受该参数，带 temperature 的提问固定用旧版本头。"""
+    return {"anthropic-version": LEGACY_API_VERSION} if "temperature" in body else None
+
+
 def _kbf_ask(ctx, jobs: list) -> list:
     """jobs: [(标签, 参考模型 id, 题目批)] → [(标签, 参考模型 id, 题目批, 请求体, 响应, 解析值, 不一致数, 有效数)]，并发 4。"""
     def one(job):
         label, rid, batch = job
         body = _kbf_body(ctx, batch)
-        res = ctx.send(body)
+        res = ctx.send(body, headers=_kbf_headers(body))
         vals = kbf.parse(out_text(res["body"]) if _ok(res) else "", batch)
         valid = [(d, ref, v) for (d, _, ref), v in zip(batch, vals, strict=True) if v is not None]
         miss = sum(1 for d, ref, v in valid if not kbf.match(d, ref, v))
@@ -244,6 +250,8 @@ def model_attribution(ctx, r):
 
 # 官方 Models overview 文档中的知识截止时间（可靠知识截止, 训练数据截止），2026-12 核对；新型号发布时补充
 KNOWLEDGE_CUTOFF = {
+    "fable-5.2": ("2026-06", "2026-06"), "opus-5.6": ("2026-10", "2026-10"),
+    "sonnet-5.6": ("2026-10", "2026-10"), "haiku-5.5": ("2026-06", "2026-06"),
     "fable-5.1": ("2026-06", "2026-06"), "fable-5": ("2026-01", "2026-01"),
     "opus-5.5": ("2026-06", "2026-06"), "opus-5": ("2026-05", "2026-05"),
     "opus-4.8": ("2026-01", "2026-01"), "opus-4.7": ("2026-01", "2026-01"), "opus-4.6": ("2025-05", "2025-08"),
@@ -463,7 +471,8 @@ def random_number(ctx, r):
     → 不通过（单峰被稀释）；第二峰占比 ≥ 10% → 不通过（双峰，疑似混合上游）；否则通过。型号无基准时只记录，双峰记偏差。
     """
     n = ctx.repeat * RANDOM_SAMPLES_PER_ROUND if ctx.repeat > 1 else 30
-    body = {"max_tokens": 256, "temperature": 1, "messages": [user(RANDOM_PROMPT)]}
+    # 不传 temperature：默认即 1，新版本传了会返回 400。
+    body = {"max_tokens": 256, "messages": [user(RANDOM_PROMPT)]}
 
     def one(_):
         return ctx.send(body)

@@ -245,3 +245,43 @@ def test_1h_cache_recorded_as_5m_fails(monkeypatch, key):
 
     result = evaluate(monkeypatch, key, handle)
     assert result["status"] == "failed" and "被记成 5m" in result["note"]
+
+
+def test_sampling_requests_use_matching_api_version(monkeypatch):
+    """新版本已移除采样参数：只有仍需传 temperature / top_p 的专项请求使用旧版本头。"""
+    seen = set()
+
+    def handle(req):
+        body = json.loads(req.content)
+        seen.add((req.headers["anthropic-version"], bool({"temperature", "top_p", "top_k"} & set(body))))
+        return reply(req, "217")
+
+    evaluate(monkeypatch, {"random_number", "channel_fingerprint", "llm_fingerprint"}, handle)
+    assert seen == {("2026-10-21", False), ("2023-06-01", True)}
+
+
+@pytest.mark.parametrize(
+    "model,family",
+    [
+        ("claude-opus-5-6", "opus-5.6"),
+        ("claude-opus-5", "opus-5"),
+        ("claude-sonnet-5-6", "sonnet-5.6"),
+        ("claude-haiku-5-5", "haiku-5.5"),
+        ("claude-fable-5.2", "fable-5.2"),
+    ],
+)
+def test_detect_new_families(model, family):
+    assert engine_family(model) == family
+
+
+def test_image_url_answer():
+    from types import SimpleNamespace
+
+    from backend.engine.cases import check_image_url
+
+    def level(text):
+        body = {"content": [{"type": "text", "text": text}]}
+        return check_image_url(SimpleNamespace(body=body), None)[0][0]
+
+    assert level("标题：WASTELAND BRAWL；人数：4；女性手持：手枪") == "info"
+    assert level("标题：WASTELAND BRAWL；人数：3；女性手持：剑") == "fail"

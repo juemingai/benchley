@@ -30,7 +30,7 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 2. `Workers` 以 `spawn` 方式为每个任务启动独立子进程（最多 2 个并发任务），凭据只通过进程参数传递，不写入命令行或数据库。子进程中的 `run_task` 逐个模型调用 `engine.evaluate`。
 3. `backend/engine/__init__.py` 的 `evaluate` 分三个阶段运行用例：先用 4 线程并发执行无依赖用例，再串行执行有 `after=` 依赖的用例，最后串行执行 `exclusive=True` 的性能类用例。顺序由 `_phases` 决定：最先写入 1h 缓存，约 6 分钟的等待与性能类用例重叠，汇总全部响应的用例最后执行。
 4. 所有 HTTP 请求都经过 `_Context.send` 到 `transport.do_request`。`send` 负责补全 `model`，并按任务设置补全 `stream`（默认同步，用例显式指定时以用例为准），遇到 429/529 时指数退避，最多重试 3 次，每次尝试都单独记录在 `attempts` 中。
-5. `transport.do_request` 只允许访问 `/v1/messages`、`/v1/models` 和 `/v1/messages/count_tokens`。它调用 `protocols.generation_body` 把 Messages 请求转换为所选协议，用 `adapters/stream` 的 `decode_stream`（SSE）或 `decode_body`（同步 JSON）还原成 Anthropic Message 形状，交给判分逻辑。
+5. `transport.do_request` 只允许访问 `/v1/messages` 和 `/v1/models`。它调用 `protocols.generation_body` 把 Messages 请求转换为所选协议，用 `adapters/stream` 的 `decode_stream`（SSE）或 `decode_body`（同步 JSON）还原成 Anthropic Message 形状，交给判分逻辑。
 
 ### 用例与协议
 
@@ -39,7 +39,7 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 - `REPEAT_KEYS` 中的用例按 `repeat` 连跑，至少 90% 的轮次通过才算通过。
 - `kind` 取 positive、negative 或 probe。设置了 `rule=` 的用例按 `MODEL_RULES` 和 `detect_family(model)` 动态决定类型，无法识别型号时作为 probe，不计分。
 - 单轮用例通过 `body` 和 `check` 构造请求并判分，由 `checks.judge` 处理。多轮或专项用例（缓存、并发、渠道真伪等）使用 `custom(ctx, r)`，通过 `ctx.record_round` 记录每轮，并自行写入 `r.issues`。
-- `protocols._COMMON` 和 `_EXTRA` 列出 OpenAI Chat 和 Responses 协议的适用用例，其余用例标为 `NA`，不发请求。新增用例时需同步判断这里是否适用，并更新 `tests/test_engine.py::test_catalog` 中的总数（目前 181 条，排除带 `huge` 标签的 1 条）。
+- `protocols._COMMON` 和 `_EXTRA` 列出 OpenAI Chat 和 Responses 协议的适用用例，其余用例标为 `NA`，不发请求。新增用例时需同步判断这里是否适用，并更新 `tests/test_engine.py::test_catalog` 中的总数（目前 168 条，排除带 `huge` 标签的 1 条）。
 - `engine._record` 把细分判定映射为对外状态：passed、failed、error、skipped 或 na。`reference=True` 和未识别型号的用例显示为 skipped。
 
 ### 存储与进度推送

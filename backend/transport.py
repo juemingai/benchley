@@ -8,7 +8,7 @@ import httpx
 
 from . import retention
 from .adapters.stream import JSONDepthError, decode_body, decode_stream, read_json
-from .protocols import PATHS, generation_body
+from .protocols import API_VERSION, PATHS, generation_body
 from .response import iter_response_bytes
 
 _KEEP_HEADERS = {"content-type", "request-id", "x-request-id", "retry-after", "cf-ray", "server", "via"}
@@ -25,7 +25,7 @@ def build_headers(config: dict, extra: dict | None = None, stream: bool = False)
     """先应用用户配置，再尊重鉴权、版本等专项用例的覆盖和删除操作。"""
     headers = {"content-type": "application/json", "user-agent": "Benchley/1.0"}
     if config["protocol"] == "anthropic":
-        headers["anthropic-version"] = "2023-06-01"
+        headers["anthropic-version"] = API_VERSION
     headers.update({k.lower(): v for k, v in config.get("headers", {}).items()})
     headers["x-api-key"] = config["api_key"]
     headers["authorization"] = "Bearer " + config["api_key"]
@@ -57,7 +57,7 @@ def do_request(
     negative=False,
     for_scoring=False,
 ):
-    if path.split("?")[0] not in {"/v1/messages", "/v1/models", "/v1/messages/count_tokens"}:
+    if path.split("?")[0] not in {"/v1/messages", "/v1/models"}:
         raise ValueError("未知的评测接口")
     protocol = config["protocol"]
     generation = path == "/v1/messages"

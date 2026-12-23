@@ -69,24 +69,24 @@ def run(monkeypatch, keys, handle, protocol="anthropic", stop=None, **options):
 
 def test_unrecognized_model_records_probe_without_scoring(monkeypatch):
     monkeypatch.setattr(engine, "detect_family", lambda _: None)
-    result = run(monkeypatch, {"temperature_0"}, lambda req: stream(req.url.path))["temperature_0"]
+    result = run(monkeypatch, {"effort_low"}, lambda req: stream(req.url.path))["effort_low"]
     assert result["status"] == "skipped"
     assert result["attempts"] and "仅记录" in result["note"]
 
 
 def test_catalog():
-    assert len(engine.CASES) == 181
+    assert len(engine.CASES) == 168
     native = engine.catalog("anthropic")
-    assert len(native) == len({c["id"] for c in native}) == len({c["key"] for c in native}) == 180
+    assert len(native) == len({c["id"] for c in native}) == len({c["key"] for c in native}) == 167
     assert all(c["applicable"] and c["key"] != "context_oversized" for c in native)
     counts = Counter(c["dimension"] for c in native)
     assert set(counts) == set(SECTIONS)
-    assert counts[PARAM] == 137 and sum(counts[name] for name in DEFAULT_SECTIONS) == 43
+    assert counts[PARAM] == 124 and sum(counts[name] for name in DEFAULT_SECTIONS) == 43
     assert {c["key"] for c in engine.catalog("anthropic", [PARAM])} == {
         c["key"] for c in native if c["dimension"] == PARAM
     }
     assert REPEAT_KEYS <= {c["key"] for c in engine.catalog("anthropic", DEFAULT_SECTIONS)}
-    for protocol, applicable in {"chat": 77, "responses": 78}.items():
+    for protocol, applicable in {"chat": 70, "responses": 71}.items():
         rows = engine.catalog(protocol)
         assert [c["id"] for c in rows] == [c["id"] for c in native]
         by_key = {c["key"]: c["applicable"] for c in rows}
@@ -118,9 +118,6 @@ def test_negative_and_auxiliary(monkeypatch):
     def handle(req):
         if req.method == "GET":
             return httpx.Response(200, json={"data": [{"id": MODEL}]})
-        if req.url.path.endswith("count_tokens"):
-            assert "stream" not in json.loads(req.content)
-            return httpx.Response(200, json={"input_tokens": 21})
         return httpx.Response(
             400, json={"type": "error", "error": {"type": "invalid_request_error", "message": "bad"}}
         )
@@ -131,7 +128,6 @@ def test_negative_and_auxiliary(monkeypatch):
         "max_tokens_missing",
         "model_missing",
         "stream_invalid_param",
-        "count_tokens",
         "models_list",
     }
     results = run(monkeypatch, keys, handle)
@@ -142,8 +138,7 @@ def test_negative_and_auxiliary(monkeypatch):
     assert bodies["stream_wrong_type"]["stream"] == "yes"
     assert bodies["stream_invalid_param"]["stream"] is True
     assert bodies["stream_invalid_param"]["max_tokens"] == -5
-    assert results["count_tokens"]["status"] == "skipped"
-    assert all(results[k]["status"] == "passed" for k in keys - {"count_tokens"})
+    assert all(r["status"] == "passed" for r in results.values())
 
 
 def test_concurrency_records_every_call_and_detects_cut(monkeypatch):
@@ -274,8 +269,6 @@ def test_whole_suite_follows_response_mode(monkeypatch, protocol, streaming):
     def handle(req):
         if req.method == "GET":
             return httpx.Response(200, json={"data": [{"id": MODEL}]})
-        if req.url.path.endswith("count_tokens"):
-            return httpx.Response(200, json={"input_tokens": 21})
         if req.content == b"{not valid json":
             return httpx.Response(400, json={"type": "error"})
         return reply(req)
@@ -313,7 +306,7 @@ def test_expectations_are_readable_and_model_specific():
         _, expected = resolve_kind(model, case)
         assert any("一" <= char <= "龥" for char in expected), (case.key, expected)
     assert "HTTP 400" in resolve_kind(model, by_key["messages_empty"])[1]
-    assert "HTTP 200" in resolve_kind(model, by_key["temperature_0"])[1]
+    assert "HTTP 200" in resolve_kind(model, by_key["effort_low"])[1]
     assert "HTTP 4xx" in resolve_kind(model, by_key["effort_xhigh"])[1]
     assert "探测" in resolve_kind(SimpleNamespace(family=None), by_key["effort_xhigh"])[1]
 

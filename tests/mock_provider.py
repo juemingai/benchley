@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 from urllib.parse import parse_qs, urlsplit
 
-MODELS = ("claude-sonnet-4-6", "claude-test-cut", "claude-test-json")
+MODELS = ("claude-sonnet-4-6", "claude-test-cut", "claude-test-json", "claude-opus-5-6")
 TOKEN = "benchley-demo"
 
 
@@ -214,8 +214,6 @@ class Provider(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.error(400, "Invalid JSON body")
-        if path == "/v1/messages/count_tokens":
-            return self.reply(200, dict(input_tokens=21))
         if path not in STREAMS:
             return self.error(404, "Unknown endpoint")
         model = body.get("model")

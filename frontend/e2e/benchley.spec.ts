@@ -108,7 +108,7 @@ test('窄屏下修正错误凭据，修改配置后须重新连接', async ({ pa
 
   await page.getByRole('button', { name: '全选' }).click()
   await expect(align).toBeChecked()
-  await expect(page.getByText('每个模型运行 180 条用例')).toBeVisible()
+  await expect(page.getByText('每个模型运行 167 条用例')).toBeVisible()
   for (const box of await page.getByRole('checkbox').all()) await box.uncheck()
   await expect(start).toBeDisabled()
   await page.getByRole('button', { name: '恢复默认' }).click()
@@ -167,11 +167,11 @@ test('默认同步运行七大板块', async ({ page }, testInfo) => {
 })
 
 for (const scenario of [
-  { protocol: 'anthropic', total: 180, models: [normal], path: '/v1/messages', raw: 'message_stop' },
-  { protocol: 'chat', total: 161, models: [normal, cut], path: '/v1/chat/completions', raw: '[DONE]' },
+  { protocol: 'anthropic', total: 167, models: [normal], path: '/v1/messages', raw: 'message_stop' },
+  { protocol: 'chat', total: 148, models: [normal, cut], path: '/v1/chat/completions', raw: '[DONE]' },
   {
     protocol: 'responses',
-    total: 161,
+    total: 148,
     models: [normal, nonStream],
     path: '/v1/responses',
     raw: 'response.completed',
