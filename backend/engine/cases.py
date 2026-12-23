@@ -216,10 +216,11 @@ RED_PNG = _b64(_png(64, 64, lambda x, y: (220, 30, 30)))
 BLUE_PNG = _b64(_png(64, 64, lambda x, y: (30, 70, 220)))
 CONTRACT_PDF = _b64(_pdf(_CONTRACT_LINES))
 CONTRACT_TEXT = "\n".join(_CONTRACT_LINES)
-# 废土风四人群像海报（PNG，2560×1440，约 5.3MB，在官方单图 10MB 上限内）：顶部标题 “WASTELAND BRAWL”，
-# 四个角色中唯一的女性（红发）手持手枪。可校验锚点：标题文字、人数 4、女性手中为枪
-PUBLIC_IMAGE_URL = ("https://files.tapnow.plus/api/conversation/storage/uploads/"
-                    "890666ba-6aca-4c8d-8f0e-8a32036af48c?variant_name=preview")
+# 废土风四人群像海报（JPEG，1600×900，约 545KB）：顶部标题 “WASTELAND BRAWL”，
+# 四个角色中唯一的女性（红发）手持手枪。可校验锚点：标题文字、人数 4、女性手中为枪。
+# 图片在 benchley 仓库的 tests/fixtures/，链接锁定提交号，换图后需同步更新
+PUBLIC_IMAGE_URL = ("https://cdn.jsdelivr.net/gh/juemingai/benchley@16b26a77f499d4249877736e6d5b934384e2b1b0"
+                    "/tests/fixtures/wasteland-brawl.jpg")
 PUBLIC_PDF_URL = "https://arxiv.org/pdf/1706.03762"  # Attention Is All You Need
 
 

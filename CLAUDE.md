@@ -57,7 +57,7 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 
 - `backend/alignment/` 为 `GET /api/tasks/{tid}/alignment/{index}` 生成对齐结果，与评分卡一样实时读取详情，不写数据库。`build` 以任务的 `channel` 加同型号基线为主基线，另一渠道的同型号基线只作参考行，`classify` 得出 7 种结论（见 `CONCLUSIONS`）。没有 `channel` 的旧任务依次尝试 Bedrock 和订阅号。
 - 只纳入单次请求、参数明确的用例。详情中的 `attempt`（轮次与重试序号）指向用于判定的请求，旧详情没有该字段时取最后一次请求。
-- 基线来自 `testing-anthropic-messages-compat` 技能。更新时把对齐格式的 JSON 原样复制到 `baselines/`，确认不含密钥，核对 `BEDROCK_UNSUPPORTED`，再运行 `tests/test_alignment.py`。`openrouter-*.json` 不是对齐格式，不要复制。基线按用例 `key` 匹配，修改 `key` 会使该用例无法对比。
+- 基线来自 `testing-anthropic-messages-compat` 技能。更新时把对齐格式的 JSON 复制到 `baselines/`，运行 `python -m scripts.sanitize_baselines` 清理上游 ID、密文和非公开网址，确认不含密钥，再核对 `BEDROCK_UNSUPPORTED` 并运行 `tests/test_alignment.py`。`openrouter-*.json` 不是对齐格式，不要复制。基线按用例 `key` 匹配，修改 `key` 会使该用例无法对比。
 
 ### 报告解读
 
