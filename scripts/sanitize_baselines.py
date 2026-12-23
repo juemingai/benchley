@@ -37,15 +37,16 @@ def _mask_url(match: re.Match) -> str:
     return match[0] if host in PUBLIC_HOSTS or _BEDROCK.fullmatch(host) else MASK_URL
 
 
-def _clean(value, ids: dict[str, str], urls: bool = True):
+def _clean(value, ids: dict[str, str], raw: bool = False, urls: bool = True):
     if isinstance(value, dict):
-        return {k: _clean(v, ids, urls) for k, v in value.items()}
+        return {k: _clean(v, ids, raw, urls) for k, v in value.items()}
     if isinstance(value, list):
-        return [_clean(v, ids, urls) for v in value]
+        return [_clean(v, ids, raw, urls) for v in value]
     if not isinstance(value, str):
         return value
-    value = _CIPHER.sub(rf"\g<1>{MASK}", value)
-    value = _CIPHER_TAIL.sub(rf"\g<1>{MASK}", value)
+    if raw:  # 请求参数中的 data 是用例自带的测试图片和文档，不是密文
+        value = _CIPHER.sub(rf"\g<1>{MASK}", value)
+        value = _CIPHER_TAIL.sub(rf"\g<1>{MASK}", value)
     # 保留前缀并按出现顺序编号，仍能看出 ID 类型和前后引用关系。
     value = _ID.sub(lambda m: ids.setdefault(m[0], f"{m[1]}redacted{len(ids) + 1}"), value)
     return _URL.sub(_mask_url, value) if urls else value
@@ -57,8 +58,9 @@ def sanitize(doc: dict) -> dict:
     result["cases"] = []
     for case in doc["cases"]:
         ids: dict[str, str] = {}
+        web = case["key"].startswith("server_web_")
         result["cases"].append(
-            {k: _clean(v, ids, not (k == "raw" and case["key"].startswith("server_web_"))) for k, v in case.items()}
+            {k: _clean(v, ids, raw=k == "raw", urls=not (web and k == "raw")) for k, v in case.items()}
         )
     return result
 

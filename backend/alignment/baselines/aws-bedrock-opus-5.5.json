@@ -260,7 +260,7 @@
       "effective": true,
       "error": null,
       "notes": [],
-      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/png\", \"data\": \"（已脱敏）…",
+      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/png\", \"data\": \"iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAIAAABMXPacAAABBElEQVR42u3RMQ0AIAwAMERwTwk3Y…",
       "kind_label": "正确值",
       "raw": "{\n  \"model\": \"claude-opus-5-5\",\n  \"id\": \"msg_bdrk_redacted1\",\n  \"type\": \"message\",\n  \"role\": \"assistant\",\n  \"content\": [\n    {\n      \"type\": \"thinking\",\n      \"thinking\": \"\",\n      \"signature\": \"（已脱敏）\"\n    },\n    {\n      \"type\": \"text\",\n      \"text\": \"左上：红色\\n右上：绿色\\n左下：蓝色\\n右下：黄色\"\n    }\n  ],\n  \"container\": null,\n  \"stop_reason\": \"end_turn\",\n  \"stop_sequence\": null,\n  \"stop_details\": null,\n  \"usage\": {\n    \"input_tokens\": 102,\n    \"cache_creation_input_tokens\": 0,\n    \"cache_read_input_tokens\": 0,\n    \"cache_creation\": {\n      \"ephemeral_5m_input_tokens\": 0,\n      \"ephemeral_1h_input_tokens\": 0\n    },\n    \"output_tokens\": 63,\n    \"output_tokens_details\": {\n      \"thinking_tokens\": 34\n    },\n    \"service_tier\": \"standard\"\n  }\n}"
     },
@@ -326,7 +326,7 @@
         "message": "messages.0.content.0.image.source.base64: image exceeds 5 MB maximum: 10243004 bytes > 5242880 bytes"
       },
       "notes": [],
-      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/png\", \"data\": \"（已脱敏）…",
+      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/png\", \"data\": \"iVBORw0KGgoAAAANSUhEUgAABkAAAAZACAIAAACubhnwAHU4lElEQVR4AQD7/wQAANW2jb4FDBNKR…",
       "kind_label": "正确值",
       "raw": "{\n  \"type\": \"error\",\n  \"error\": {\n    \"type\": \"invalid_request_error\",\n    \"message\": \"messages.0.content.0.image.source.base64: image exceeds 5 MB maximum: 10243004 bytes > 5242880 bytes\"\n  }\n}"
     },
@@ -372,7 +372,7 @@
         "message": "messages.0.content.0.image.source.base64: The image was specified using the image/jpeg media type, but the image appears to be a image/png image"
       },
       "notes": [],
-      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/jpeg\", \"data\": \"（已脱敏）…",
+      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/jpeg\", \"data\": \"iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsEty/UMZ…",
       "kind_label": "错误值",
       "raw": "{\n  \"type\": \"error\",\n  \"error\": {\n    \"type\": \"invalid_request_error\",\n    \"message\": \"messages.0.content.0.image.source.base64: The image was specified using the image/jpeg media type, but the image appears to be a image/png image\"\n  }\n}"
     },
@@ -418,7 +418,7 @@
         "message": "messages.0.content.0.image.source.base64.media_type: Input should be 'image/jpeg', 'image/png', 'image/gif' or 'image/webp'"
       },
       "notes": [],
-      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/bmp\", \"data\": \"（已脱敏）…",
+      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/bmp\", \"data\": \"iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsEty/UMZx…",
       "kind_label": "错误值",
       "raw": "{\n  \"type\": \"error\",\n  \"error\": {\n    \"type\": \"invalid_request_error\",\n    \"message\": \"messages.0.content.0.image.source.base64.media_type: Input should be 'image/jpeg', 'image/png', 'image/gif' or 'image/webp'\"\n  }\n}"
     },
@@ -461,7 +461,7 @@
       "effective": true,
       "error": null,
       "notes": [],
-      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"document\", \"source\": {\"type\": \"base64\", \"media_type\": \"application/pdf\", \"data\": \"（已脱敏）…",
+      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"document\", \"source\": {\"type\": \"base64\", \"media_type\": \"application/pdf\", \"data\": \"JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4K…",
       "kind_label": "正确值",
       "raw": "{\n  \"model\": \"claude-opus-5-5\",\n  \"id\": \"msg_bdrk_redacted1\",\n  \"type\": \"message\",\n  \"role\": \"assistant\",\n  \"content\": [\n    {\n      \"type\": \"text\",\n      \"text\": \"合同编号：HT-2026-7788；总金额：USD 48,500.00（含税）\"\n    }\n  ],\n  \"container\": null,\n  \"stop_reason\": \"end_turn\",\n  \"stop_sequence\": null,\n  \"stop_details\": null,\n  \"usage\": {\n    \"input_tokens\": 1790,\n    \"cache_creation_input_tokens\": 0,\n    \"cache_read_input_tokens\": 0,\n    \"cache_creation\": {\n      \"ephemeral_5m_input_tokens\": 0,\n      \"ephemeral_1h_input_tokens\": 0\n    },\n    \"output_tokens\": 32,\n    \"output_tokens_details\": {\n      \"thinking_tokens\": 0\n    },\n    \"service_tier\": \"standard\"\n  }\n}"
     },
@@ -504,7 +504,7 @@
       "effective": true,
       "error": null,
       "notes": [],
-      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"document\", \"source\": {\"type\": \"base64\", \"media_type\": \"application/pdf\", \"data\": \"（已脱敏）…",
+      "test_value": "messages=[{\"role\": \"user\", \"content\": [{\"type\": \"document\", \"source\": {\"type\": \"base64\", \"media_type\": \"application/pdf\", \"data\": \"JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4K…",
       "kind_label": "正确值",
       "raw": "{\n  \"model\": \"claude-opus-5-5\",\n  \"id\": \"msg_bdrk_redacted1\",\n  \"type\": \"message\",\n  \"role\": \"assistant\",\n  \"content\": [\n    {\n      \"type\": \"text\",\n      \"text\": \"合同编号：HT-2026-7788\"\n    }\n  ],\n  \"container\": null,\n  \"stop_reason\": \"end_turn\",\n  \"stop_sequence\": null,\n  \"stop_details\": null,\n  \"usage\": {\n    \"input_tokens\": 1778,\n    \"cache_creation_input_tokens\": 0,\n    \"cache_read_input_tokens\": 0,\n    \"cache_creation\": {\n      \"ephemeral_5m_input_tokens\": 0,\n      \"ephemeral_1h_input_tokens\": 0\n    },\n    \"output_tokens\": 15,\n    \"output_tokens_details\": {\n      \"thinking_tokens\": 0\n    },\n    \"service_tier\": \"standard\"\n  }\n}"
     },
