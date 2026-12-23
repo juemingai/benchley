@@ -251,7 +251,15 @@ export type Interpretation = {
   advice: Point[]
   cases: Record<string, { model: number; seq: number; title: string }>
   partial: boolean
+  /** 旧版本生成的解读没有复核记录。 */
+  review?: {
+    read: string[]
+    unread: string[]
+    retests: { ref: string; before: string; status: string; note: string | null }[]
+  }
 }
+/** 复测凭据，仅随本次解读请求发送。 */
+export type Retest = { api_key: string; headers: Record<string, string> }
 export type Analysis = {
   status: 'none' | 'running' | 'completed' | 'failed'
   progress: string

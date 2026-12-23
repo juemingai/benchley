@@ -428,7 +428,13 @@ export default function Report({ id }: { id: string }) {
             openAnalysis={() => switchTab(3)}
           />
         ) : tab === 3 ? (
-          <AnalysisPanel id={id} taskStatus={status} analysis={analysis} open={openCase} />
+          <AnalysisPanel
+            id={id}
+            config={config}
+            taskStatus={status}
+            analysis={analysis}
+            open={openCase}
+          />
         ) : tab === 2 ? (
           <Alignment key={model} task={task} model={model} openCase={openCase} />
         ) : (
@@ -439,9 +445,10 @@ export default function Report({ id }: { id: string }) {
       {status === 'completed' && analysis.data?.status === 'none' && (
         <Prompt
           id={id}
-          generate={() => {
+          config={config}
+          generate={(retest) => {
             switchTab(3)
-            void analysis.generate()
+            void analysis.generate(retest)
           }}
         />
       )}

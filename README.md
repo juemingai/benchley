@@ -40,7 +40,9 @@ Open [Benchley](http://127.0.0.1:8000), choose Claude, and enter a provider name
 
 After a task finishes, Benchley offers to write an AI review from a test engineer's point of view: whether the provider can replace the official endpoint, P0 risks, capabilities that are safe to use, and integration advice, each backed by test case references. Read it online or download it as a self-contained HTML file.
 
-Add a text model under **Settings** first. Anthropic Messages, Chat Completions, Responses, and Gemini generateContent are supported, and the model needs tool calling. Redacted case results and response excerpts are sent to that model and may incur charges. Avoid using the provider under test to review itself. The review is AI generated, so check it against the raw records.
+Add a text model under **Settings** first. Anthropic Messages, Chat Completions, Responses, and Gemini generateContent are supported, and the model needs tool calling. Redacted case results and raw responses are sent to that model and may incur charges. Avoid using the provider under test to review itself.
+
+The model opens the raw records of suspicious cases before drawing conclusions. It can view the request and response of any round, search all records, and compare results with the official channel baseline. More suspicious cases mean a longer and costlier review, up to 30 minutes. To let it retest suspicious cases, select the retest option and enter the provider's API key again. It runs at most 8 retests, which incur charges, and the credentials are not saved. The report ends with a list of the cases actually checked and any retest results. The review is AI generated, so check it against the raw records.
 
 ## Coverage
 

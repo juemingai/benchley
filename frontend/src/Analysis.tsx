@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Download, Sparkles } from 'lucide-react'
-import { api, fmtDate, verdicts, type Analysis, type Interpretation } from './api'
+import {
+  api,
+  fmtDate,
+  verdicts,
+  type Analysis,
+  type Interpretation,
+  type Retest,
+  type Task,
+} from './api'
 import ReaderSelect, { useModelSettings } from './ReaderSelect'
 import { Busy, Button, ErrorNotice } from './ui'
 
@@ -32,9 +40,9 @@ export function useAnalysis(id: string) {
     const timer = window.setInterval(load, 1500)
     return () => clearInterval(timer)
   }, [running, load])
-  async function generate() {
+  async function generate(retest?: Retest) {
     try {
-      setData(await api<Analysis>('tasks/' + id + '/analysis', {}))
+      setData(await api<Analysis>('tasks/' + id + '/analysis', retest ? { retest } : {}))
       setError('')
     } catch (e) {
       setError((e as Error).message)
@@ -44,8 +52,19 @@ export function useAnalysis(id: string) {
 }
 
 /** 选择模型并确认发送数据，弹窗和解读页共用。 */
-function Start({ generate, label }: { generate: () => void; label: string }) {
+function Start({
+  config,
+  generate,
+  label,
+}: {
+  config: Task['config']
+  generate: (retest?: Retest) => void
+  label: string
+}) {
   const { data, error, load } = useModelSettings()
+  const [retest, allowRetest] = useState(false)
+  const [key, setKey] = useState('')
+  const [headers, setHeaders] = useState<Record<string, string>>({})
   if (error) return <ErrorNotice error={error} retry={load} />
   if (!data) return <p role="status">正在读取模型配置…</p>
   if (!data.reader)
@@ -55,23 +74,74 @@ function Start({ generate, label }: { generate: () => void; label: string }) {
       </p>
     )
   return (
-    <>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        generate(retest ? { api_key: key, headers } : undefined)
+        setKey('')
+        setHeaders({})
+      }}
+    >
       <ReaderSelect settings={data} onSaved={load} />
       <p className="caption">
-        脱敏后的用例结果和部分响应原文会发送给该模型，并产生费用。建议不要用被测平台解读它自己。
+        AI
+        会逐条打开可疑用例的原始记录核对，可疑用例越多，耗时和费用越高。脱敏后的用例结果和响应原文会发送给该模型，并产生费用。建议不要用被测平台解读它自己。
       </p>
+      <label className="retest">
+        <input type="checkbox" checked={retest} onChange={(e) => allowRetest(e.target.checked)} />
+        允许 AI 复测可疑用例
+      </label>
+      {retest && (
+        <>
+          <div className="fields">
+            <label>
+              {config.provider} 的 API Key
+              <input
+                type="password"
+                autoComplete="off"
+                required
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
+            </label>
+            {config.header_names.map((name) => (
+              <label key={name}>
+                请求头 {name}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  required
+                  value={headers[name] ?? ''}
+                  onChange={(e) => setHeaders({ ...headers, [name]: e.target.value })}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="caption">
+            最多复测 8 次，会向被测平台发送请求并产生费用。凭据只用于本次解读，不会保存。
+          </p>
+        </>
+      )}
       <div className="actions start">
-        <Button onClick={generate}>
+        <Button type="submit">
           <Sparkles size={16} />
           {label}
         </Button>
       </div>
-    </>
+    </form>
   )
 }
 
 /** 测试全部结束后提醒一次，是否生成由用户决定。 */
-export function Prompt({ id, generate }: { id: string; generate: () => void }) {
+export function Prompt({
+  id,
+  config,
+  generate,
+}: {
+  id: string
+  config: Task['config']
+  generate: (retest?: Retest) => void
+}) {
   const key = 'benchley-analysis-asked-' + id
   const [open, setOpen] = useState(() => {
     try {
@@ -98,10 +168,11 @@ export function Prompt({ id, generate }: { id: string; generate: () => void }) {
             由 AI 以测试工程师视角总结能否接入、P0 风险和接入建议。
           </Dialog.Description>
           <Start
+            config={config}
             label="生成解读报告"
-            generate={() => {
+            generate={(retest) => {
               close()
-              generate()
+              generate(retest)
             }}
           />
           <div className="actions">
@@ -112,6 +183,42 @@ export function Prompt({ id, generate }: { id: string; generate: () => void }) {
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  )
+}
+
+const states: Record<string, string> = {
+  passed: '通过',
+  failed: '未通过',
+  error: '异常',
+  skipped: '跳过',
+  na: '不适用',
+}
+
+/** 列出 AI 实际核对过的用例，便于判断结论是否有原文支撑。 */
+function Review({ review }: { review: NonNullable<Interpretation['review']> }) {
+  return (
+    <section className="points">
+      <h3>复核记录</h3>
+      {review.unread.length > 0 && (
+        <p className="warn">以下高风险用例未核对原文，请人工复核：{review.unread.join('、')}</p>
+      )}
+      <details>
+        <summary>AI 打开原始记录核对了 {review.read.length} 条用例</summary>
+        <p className="caption">{review.read.join('、') || '无'}</p>
+      </details>
+      {review.retests.length > 0 && (
+        <ul>
+          {review.retests.map((r, i) => (
+            <li key={i}>
+              <strong>
+                复测 {r.ref}：{states[r.before] ?? r.before} → {states[r.status] ?? r.status}
+              </strong>
+              <p>{r.note}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 
@@ -155,17 +262,20 @@ function Result({
           </ul>
         </section>
       ))}
+      {result.review && <Review review={result.review} />}
     </>
   )
 }
 
 export default function AnalysisPanel({
   id,
+  config,
   taskStatus,
   analysis,
   open,
 }: {
   id: string
+  config: Task['config']
   taskStatus: string
   analysis: ReturnType<typeof useAnalysis>
   open: (model: number, seq: number) => void
@@ -190,10 +300,10 @@ export default function AnalysisPanel({
           {result ? (
             <details>
               <summary>重新生成</summary>
-              <Start label="重新生成解读" generate={generate} />
+              <Start config={config} label="重新生成解读" generate={generate} />
             </details>
           ) : (
-            <Start label="生成解读报告" generate={generate} />
+            <Start config={config} label="生成解读报告" generate={generate} />
           )}
         </>
       )}

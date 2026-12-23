@@ -3,7 +3,8 @@
 import time
 from html import escape
 
-from .evidence import BAD, model_stats, ref_of
+from ..stats import BAD, model_stats
+from .evidence import ref_of
 
 VERDICTS = {
     "replace": "可替代官方端点",
@@ -48,6 +49,21 @@ def _table(head, rows) -> str:
     return f'<div class="scroll"><table><thead><tr>{cells("th", head)}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
+def _review(review: dict) -> str:
+    out = [f"<section><h2>复核记录</h2><p>AI 打开原始记录核对了 {len(review['read'])} 条用例。</p>"]
+    if review["read"]:
+        out.append(f'<p class="muted">{escape("、".join(review["read"]))}</p>')
+    if review["unread"]:
+        out.append(f'<p class="bad">以下高风险用例未核对原文，请人工复核：{escape("、".join(review["unread"]))}</p>')
+    if review["retests"]:
+        rows = [
+            [r["ref"], LABELS.get(r["before"], r["before"]), LABELS.get(r["status"], r["status"]), r["note"] or ""]
+            for r in review["retests"]
+        ]
+        out.append(_table(["复测用例", "原结果", "复测结果", "复测说明"], rows))
+    return "".join(out) + "</section>"
+
+
 def render(task: dict, analysis: dict) -> str:
     result, models, config = analysis["result"], task["models"], task["config"]
     stamp = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t))  # noqa: E731
@@ -71,6 +87,8 @@ def render(task: dict, analysis: dict) -> str:
                 + "</li>"
             )
         out.append(f"<section><h2>{title}</h2><ul>{''.join(items) or '<li>无</li>'}</ul></section>")
+    if review := result.get("review"):
+        out.append(_review(review))
     summary, problems = [], []
     for number, name in enumerate(models):
         rows = [r for r in task["cases"] if r["model"] == number]

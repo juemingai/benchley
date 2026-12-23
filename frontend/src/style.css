@@ -1341,6 +1341,15 @@ pre {
   margin: 4px 0;
   white-space: pre-wrap;
 }
+.points .warn {
+  color: var(--red);
+}
+.retest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+}
 .ref {
   margin: 4px 8px 0 0;
   padding: 2px 8px;

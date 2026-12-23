@@ -10,10 +10,11 @@ from pydantic_ai import exceptions
 from ..llm.client import build_model, make_http_client, model_settings
 from ..llm.config import ProviderStore
 from ..store import Store, scrubber
-from .agent import LIMITS, Deps, build_agent
+from .agent import INSTRUCTIONS, LIMITS, Deps, build_agent
 from .evidence import build
+from .retest import Credentials, Retester
 
-TIMEOUT = 900
+TIMEOUT = 1800
 MAX_RUNNING = 2
 
 
@@ -34,7 +35,7 @@ def upstream_message(error: Exception) -> str:
 
 def explain(error: Exception) -> str:
     """面向用户的中文错误说明。调用方负责脱敏。"""
-    if isinstance(error, TimeoutError):
+    if isinstance(error, (TimeoutError, exceptions.RunTimedOut)):
         return f"解读超过 {TIMEOUT // 60} 分钟未完成，请重试或更换模型"
     if isinstance(error, exceptions.UsageLimitExceeded):
         return "解读步骤超出上限，请重试或更换模型"
@@ -87,8 +88,8 @@ class AnalysisService:
                 f"UPDATE analyses SET {columns},updated=? WHERE task=?", (*values.values(), time.time(), tid)
             )
 
-    def start(self, tid: str):
-        """需在事件循环中调用。"""
+    def start(self, tid: str, credentials: Credentials | None = None):
+        """需在事件循环中调用。提供 credentials 时允许模型复测可疑用例。"""
         task = self.store.snapshot(tid)
         if not task:
             raise LookupError("任务不存在")
@@ -101,6 +102,7 @@ class AnalysisService:
         if len(self.jobs) >= MAX_RUNNING:
             raise Busy("已有两个解读正在生成，请稍后再试")
         reader = self.providers.reader()
+        retester = Retester(task, credentials) if credentials else None
         with self.store.db() as db:
             # 保留上一次的解读内容，新结果生成成功后才覆盖。
             db.execute(
@@ -109,15 +111,19 @@ class AnalysisService:
                 error='',updated=excluded.updated""",
                 (tid, "正在整理测试结果", time.time()),
             )
-        job = asyncio.create_task(self._run(task, reader))
+        job = asyncio.create_task(self._run(task, reader, retester))
         self.jobs[tid] = job
         job.add_done_callback(lambda _: self.jobs.pop(tid, None))
 
-    async def _run(self, task: dict, reader):
+    async def _run(self, task: dict, reader, retester: Retester | None):
         tid = task["id"]
-        clean = scrubber({"api_key": reader.api_key, "headers": reader.headers})
+        own = scrubber({"api_key": reader.api_key, "headers": reader.headers})
+
+        def clean(value):
+            return retester.clean(own(value)) if retester else own(value)
+
         try:
-            content = await asyncio.wait_for(self._interpret(task, reader), TIMEOUT)
+            content = await asyncio.wait_for(self._interpret(task, reader, retester), TIMEOUT + 60)
             self._update(
                 tid,
                 status="completed",
@@ -134,13 +140,29 @@ class AnalysisService:
             message = clean(explain(error)) + (f"。详情：{detail}" if detail else "")
             logging.warning("任务 %s 解读失败（%s）：%s", tid, type(error).__name__, message)
             self._update(tid, status="failed", progress="", error=message)
+        finally:
+            if retester:
+                retester.stop()  # 复测在工作线程中执行，取消协程不会让它停下
 
-    async def _interpret(self, task: dict, reader) -> dict:
+    async def _interpret(self, task: dict, reader, retester: Retester | None) -> dict:
         tid = task["id"]
-        # 按一个字符约一个 Token 保守估算，扣除输出和指令、工具读取的余量。
-        budget = reader.model.context_window - model_settings(reader)["max_tokens"] - 8_000
-        prompt, index, required = await asyncio.to_thread(build, self.store, task, max(budget, 8_000))
-        self._update(tid, progress="模型正在撰写解读")
+        if retester:
+            await asyncio.to_thread(retester.probe)
+        # 按一个字符约一个 Token 保守估算，扣除输出、指令和工具定义。
+        window = reader.model.context_window - model_settings(reader)["max_tokens"]
+        budget = max(window - len(INSTRUCTIONS) - 4_000, 8_000)
+        evidence = await asyncio.to_thread(build, self.store, task, budget // 2, budget)
+        index = evidence.index
+        deps = Deps(
+            self.store,
+            tid,
+            evidence,
+            lambda text: self._update(tid, progress=text),
+            page=min(12_000, max(budget // 12, 2_000)),
+            room=budget - len(evidence.prompt),
+            retester=retester,
+        )
+        self._update(tid, progress="模型正在分析测试结果")
 
         async def drain(ctx, events):
             # 使用流式请求，避免长时间生成时被网关判为超时。
@@ -148,12 +170,13 @@ class AnalysisService:
                 pass
 
         async with make_http_client(reader) as client:
-            result = await build_agent().run(
-                prompt,
+            result = await build_agent(window, bool(retester)).run(
+                evidence.prompt,
                 model=build_model(reader, client),
                 model_settings=model_settings(reader),
-                deps=Deps(self.store, tid, index, required, lambda text: self._update(tid, progress=text)),
+                deps=deps,
                 usage_limits=LIMITS,
+                timeout=TIMEOUT,
                 event_stream_handler=drain,
             )
         output = result.output
@@ -163,10 +186,22 @@ class AnalysisService:
             for p in points
             for ref in p.refs
         )
+        retests = [
+            {"ref": ref, "before": index[ref]["status"], **{k: r.get(k) for k in ("status", "note")}}
+            for ref, records in (retester.records if retester else {}).items()
+            for r in records
+        ]
         keys = ("model", "seq", "key", "id", "title", "status", "severity", "dimension", "expected", "note")
         return {
             **output.model_dump(),
-            "cases": {ref: {k: index[ref].get(k) for k in keys} for ref in cited},
+            "cases": {
+                ref: {k: index[ref].get(k) for k in keys} for ref in [*cited, *(r["ref"] for r in retests)]
+            },
+            "review": {
+                "read": [ref for ref in index if ref in deps.reviewed],
+                "unread": [ref for ref in evidence.must_read if ref not in deps.reviewed],
+                "retests": retests,
+            },
             "partial": task["status"] != "completed",
         }
 

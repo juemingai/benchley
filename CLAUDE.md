@@ -63,7 +63,9 @@ E2E 在 18889 端口启动模拟上游，在 18890 端口运行 `frontend/e2e/se
 
 - `backend/llm/`：设置页接入的解读模型。`config.py` 负责校验和存储（`text_providers` 表，Key 与请求头经 `crypto.Vault` 加密），已保存的凭据只在格式和地址来源未变时沿用。写接口一律用 POST，因为同源校验只作用于 POST。
 - `llm/client.py` 为四种格式构造 Pydantic AI 模型。认证头由 http client 的请求钩子强制设置，避免 SDK 带出本机环境变量中的凭据。
-- `backend/analysis/`：`evidence.py` 整理任务结果，`agent.py` 定义指令、`read_case` 工具、Harness 能力和输出校验（引用必须存在、P0 失败必须写入风险等），`service.py` 在 Web 进程内后台运行并存入 `analyses` 表，`html.py` 生成下载报告。
+- `backend/analysis/`：`evidence.py` 整理提示词（用例清单、评分卡、基线差异和高风险节选），`records.py` 读取任意一次请求并支持分段和全文搜索，`agent.py` 定义指令、工具、Harness 能力和输出校验（引用必须存在、P0 失败必须写入风险、高风险用例须先打开原文等），`service.py` 在 Web 进程内后台运行并存入 `analyses` 表，`html.py` 生成下载报告。
+- `guide.md` 是移植自技能的判读要点，随指令发送。技能的判定规则更新后需同步修改。
+- `retest.py` 供模型复测可疑用例，仅在用户生成解读时重新填写平台凭据后启用。它调用 `engine.rerun` 单独执行一条用例及其依赖，结果只写入解读的 `review.retests`，不改动原任务。依赖整轮数据的用例登记在 `engine._NOT_RERUNNABLE`。
 - 离线测试用 `FunctionModel` 替换 `service.build_model`，见 `tests/test_analysis.py`。模拟上游收到带 `final_result` 工具的 Messages 请求时返回合规解读。
 
 ### 前端

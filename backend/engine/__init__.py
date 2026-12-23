@@ -355,6 +355,37 @@ def _execute(ctx):
     return _record(r, [ctx.attempts[k] for k in sorted(ctx.attempts)], ctx.usage)
 
 
+# 只汇总其他用例的响应、仅作统计或需要长时间等待的用例，单独重跑没有意义。
+_NOT_RERUNNABLE = frozenset(
+    """sig_source subscription_check stream_schema message_schema perf_latency
+    cache_ttl_seed cache_1h_ttl""".split()
+)
+
+
+def rerunnable(protocol: str, key: str) -> bool:
+    return key not in _NOT_RERUNNABLE and protocols.applicable(protocol, key)
+
+
+def rerun(config: dict, model: str, key: str, cancelled: Callable[[], bool]) -> dict:
+    """单独重跑一条用例，所依赖的用例先行执行。只返回目标用例的记录，调用方负责脱敏。"""
+    cases, order = {c.key: c for c in _suite()}, []
+
+    def visit(name):
+        for parent in cases[name].after:
+            visit(parent)
+        if name not in order:
+            order.append(name)
+
+    visit(key)
+    results: dict[str, Dependency] = {}
+    with transport.make_client() as client:
+        for name in order:
+            ctx = _Context(config, model, RunResult(case=cases[name]), results, client, cancelled)
+            record = _execute(ctx)
+            results[name] = ctx.dependency
+    return record
+
+
 def evaluate(
     config: dict,
     model: str,

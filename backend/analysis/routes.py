@@ -1,10 +1,16 @@
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
 
 from .html import render
+from .retest import Credentials
 from .service import Busy
 
 router = APIRouter(prefix="/api/tasks/{tid}/analysis")
+
+
+class Options(BaseModel):
+    retest: Credentials | None = None
 
 
 def existing(request: Request, tid: str) -> dict:
@@ -21,9 +27,9 @@ def read(tid: str, request: Request):
 
 
 @router.post("", status_code=202)
-async def start(tid: str, request: Request):
+async def start(tid: str, request: Request, options: Options):
     try:
-        request.app.state.analysis.start(tid)
+        request.app.state.analysis.start(tid, options.retest)
     except LookupError as e:
         raise HTTPException(404, str(e)) from None
     except (Busy, ValueError) as e:

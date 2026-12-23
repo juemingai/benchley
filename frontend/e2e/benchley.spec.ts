@@ -449,7 +449,18 @@ test('接入解读模型，任务完成后生成、查看并下载解读报告',
   await prompt.getByRole('button', { name: '生成解读报告' }).click()
   await expect(page.getByText('模拟结论：可在限定范围内接入。')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('heading', { name: '接入建议' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '复核记录' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('analysis.png'), fullPage: true })
+
+  await page.getByText('重新生成', { exact: true }).click()
+  await page.getByLabel('允许 AI 复测可疑用例').check()
+  await page.getByLabel('解读任务 的 API Key').fill(key)
+  await page.screenshot({ path: testInfo.outputPath('retest.png'), fullPage: true })
+  const started = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/analysis'))
+  await page.getByRole('button', { name: '重新生成解读' }).click()
+  expect((await started).postDataJSON()).toEqual({ retest: { api_key: key, headers: {} } })
+  await expect(page.getByText('重新生成', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('模拟结论：可在限定范围内接入。')).toBeVisible()
 
   await page.locator('.ref').first().click()
   await expect(page.getByRole('dialog').getByText('请求记录')).toBeVisible()
