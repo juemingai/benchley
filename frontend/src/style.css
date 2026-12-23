@@ -1369,6 +1369,10 @@ pre {
 main:has(> .report) {
   max-width: 1200px;
 }
+/* 参数对齐表有 8 列，尽量用满窗口宽度，避免响应原文被挤出可视区。 */
+main:has(> .report.wide) {
+  max-width: 1920px;
+}
 .summary {
   display: grid;
   gap: 16px;
@@ -1799,6 +1803,12 @@ main:has(> .report) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 10px;
 }
+/* 7 张卡片在宽屏下排成 4+3，避免最后一张单独占一行。 */
+@container (min-width: 1400px) {
+  .align-stats {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
 .align-stats li {
   display: grid;
   align-content: start;
@@ -1855,7 +1865,7 @@ main:has(> .report) {
   border-radius: 10px;
 }
 .align {
-  min-width: 1420px;
+  min-width: 1060px;
   table-layout: fixed;
   /* 合并边框时，吸附的单元格会丢失边框。 */
   border-collapse: separate;
@@ -1907,6 +1917,23 @@ main:has(> .report) {
 }
 .align thead th:nth-child(7) {
   width: 248px;
+}
+/* 笔记本等较窄的窗口收窄前几列，把空间留给响应原文。 */
+@container (max-width: 1400px) {
+  .align thead th:nth-child(2) {
+    width: 100px;
+  }
+  .align thead th:nth-child(3) {
+    width: 116px;
+  }
+  .align thead th:nth-child(4),
+  .align thead th:nth-child(7) {
+    width: 180px;
+  }
+  .align thead th:nth-child(5),
+  .align thead th:nth-child(6) {
+    width: 68px;
+  }
 }
 .align tbody tr:last-child > * {
   border-bottom: 2px solid var(--stroke);
