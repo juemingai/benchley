@@ -454,6 +454,7 @@ test('接入解读模型，任务完成后生成、查看并下载解读报告',
 
   await page.getByText('重新生成', { exact: true }).click()
   await page.getByLabel('允许 AI 复测可疑用例').check()
+  await expect(page.getByText('凭据会发送到')).toContainText(upstream)
   await page.getByLabel('解读任务 的 API Key').fill(key)
   await page.screenshot({ path: testInfo.outputPath('retest.png'), fullPage: true })
   const started = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/analysis'))

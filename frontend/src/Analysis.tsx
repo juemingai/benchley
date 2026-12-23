@@ -118,7 +118,8 @@ function Start({
             ))}
           </div>
           <p className="caption">
-            最多复测 8 次，会向被测平台发送请求并产生费用。凭据只用于本次解读，不会保存。
+            凭据会发送到 <strong>{config.base_url}</strong>，请确认地址无误。最多复测 8
+            次，会产生费用。凭据只用于本次解读，不会保存。
           </p>
         </>
       )}
