@@ -331,7 +331,7 @@ export default function Report({ id }: { id: string }) {
   const percent = Math.floor((100 * done) / task.cases.length)
   const applicable = task.cases.filter((r) => r.applicable).length
   return (
-    <section className="report">
+    <section className={tab === 2 ? 'report wide' : 'report'}>
       <a href="#history" className="subtle-link mb-5">
         <ArrowLeft size={16} />
         历史任务

@@ -299,7 +299,15 @@ test('参数对齐按所选渠道的基线逐项对比', async ({ page }, testIn
   await expect(page.getByText(/显示 (\d+) \/ \1 个用例/)).toBeVisible()
   const total = await groups.count()
   expect(total).toBeGreaterThan(100)
-  await page.screenshot({ path: testInfo.outputPath('align.png'), fullPage: true })
+  const overflow = () =>
+    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  // 常见桌面宽度下，无需横向滚动即可看到响应原文。
+  for (const width of [1920, 1440]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await expect.poll(() => table.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+    expect(await overflow()).toBe(0)
+    await page.screenshot({ path: testInfo.outputPath(`align-${width}.png`), fullPage: true })
+  }
 
   await page.getByLabel('对齐结论', { exact: true }).selectOption({ label: '③ 基线报错 · 平台 200' })
   await expect(groups.first().locator('.aligned.fail')).toContainText('③ 基线报错')
@@ -320,7 +328,8 @@ test('参数对齐按所选渠道的基线逐项对比', async ({ page }, testIn
   await expect(page.getByText('没有符合条件的用例')).toBeVisible()
   await page.getByLabel('搜索参数对齐').fill('')
 
-  // 表头在表格容器内吸顶，页面本身不横向滚动。
+  // 窄窗口中表格横向滚动，表头吸顶、首列固定，页面本身不横向滚动。
+  await page.setViewportSize({ width: 1024, height: 1000 })
   await table.evaluate((el) => el.scrollTo(300, 900))
   const offset = () =>
     table.evaluate((el) => {
@@ -328,9 +337,10 @@ test('参数对齐按所选渠道的基线逐项对比', async ({ page }, testIn
       const box = el.getBoundingClientRect()
       return Math.round(Math.max(Math.abs(head.top - box.top), Math.abs(head.left - box.left)))
     })
+  expect(await table.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
   expect(await offset()).toBeLessThanOrEqual(1)
-  const overflow = () =>
-    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(await overflow()).toBe(0)
+  await page.setViewportSize({ width: 1440, height: 1000 })
   await table.evaluate((el) => el.scrollTo(0, 0))
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
   await page.screenshot({ path: testInfo.outputPath('align-dark.png'), fullPage: true })
