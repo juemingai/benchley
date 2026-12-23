@@ -164,3 +164,19 @@ def test_restart_marks_running_analysis_failed(client):
         db.execute("INSERT INTO analyses(task,status) VALUES(?,'running')", (tid,))
     restarted = service.AnalysisService(main.app.state.store, main.app.state.providers)
     assert restarted.get(tid)["status"] == "failed"
+
+
+def test_upstream_reason_is_shown_without_secrets(client, monkeypatch, caplog):
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    async def stream(messages, info):
+        body = {"error": {"message": f"not supported for model, key={KEY}"}}
+        raise ModelHTTPError(400, "reader-model", body)
+        yield ""
+
+    monkeypatch.setattr(service, "build_model", lambda reader, http: FunctionModel(stream_function=stream))
+    tid = make_task()
+    client.post(f"/api/tasks/{tid}/analysis", json={})
+    error = wait(client, tid)["error"]
+    assert "HTTP 400" in error and "上游返回：not supported for model" in error
+    assert KEY not in error and KEY not in caplog.text

@@ -21,8 +21,17 @@ class Busy(RuntimeError):
     pass
 
 
+def upstream_message(error: Exception) -> str:
+    """上游错误响应里的说明文字。只取 message 字段，不带请求内容。"""
+    body = getattr(error, "body", None)
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        body = body["error"]
+    message = body.get("message") if isinstance(body, dict) else None
+    return message.strip() if isinstance(message, str) else ""
+
+
 def explain(error: Exception) -> str:
-    """面向用户的中文错误说明，不带请求内容和上游原文。"""
+    """面向用户的中文错误说明。调用方负责脱敏。"""
     if isinstance(error, TimeoutError):
         return f"解读超过 {TIMEOUT // 60} 分钟未完成，请重试或更换模型"
     if isinstance(error, exceptions.UsageLimitExceeded):
@@ -36,7 +45,7 @@ def explain(error: Exception) -> str:
             403: "没有调用该模型的权限",
             404: "找不到模型或接口，请检查模型名称和接口地址",
             429: "请求受到限流，请稍后重试",
-        }.get(status, "模型服务拒绝了请求，请检查模型配置和推理等级")
+        }.get(status, "模型服务拒绝了请求，请检查 API 格式、模型名称和推理等级")
         return f"{reason}（HTTP {status}）"
     if isinstance(error, exceptions.ModelAPIError):
         return "连接模型服务失败，请检查接口地址和网络"
@@ -118,8 +127,11 @@ class AnalysisService:
             self._update(tid, status="failed", progress="", error="服务关闭，解读已中断")
             raise
         except Exception as error:
-            logging.warning("任务 %s 解读失败：%s", tid, type(error).__name__)
-            self._update(tid, status="failed", progress="", error=clean(explain(error)))
+            # 先脱敏再截断，避免截断后的半段密钥匹配不到。
+            detail = clean(upstream_message(error))[:300]
+            message = clean(explain(error)) + (f"。上游返回：{detail}" if detail else "")
+            logging.warning("任务 %s 解读失败（%s）：%s", tid, type(error).__name__, message)
+            self._update(tid, status="failed", progress="", error=message)
 
     async def _interpret(self, task: dict, reader) -> dict:
         tid = task["id"]
