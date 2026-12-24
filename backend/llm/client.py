@@ -124,6 +124,10 @@ def model_settings(reader) -> dict:
             settings["openai_reasoning_effort"] = reader.reasoning
         else:
             settings["thinking"] = reader.reasoning
+    if reader.format == "anthropic":
+        # 解读会多次往返，缓存重复的指令和历史，减少费用。其他格式由服务端自动缓存。
+        for name in ("instructions", "tool_definitions", "messages"):
+            settings[f"anthropic_cache_{name}"] = True
     if reader.format == "responses":
         # 中转站大多不认识缓存诊断字段。
         settings["openai_prompt_cache_diagnostics"] = False

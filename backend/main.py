@@ -19,7 +19,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import alignment
 from .analysis.routes import router as analysis_router
-from .analysis.service import AnalysisService
+from .analysis.service import Reports
+from .chat.routes import router as chat_router
+from .chat.service import ChatService
 from .engine import catalog, evaluate
 from .engine.sections import DEFAULT_SECTIONS, SECTIONS, describe
 from .llm.config import ProviderStore
@@ -109,9 +111,11 @@ async def lifespan(app):
     app.state.connections = {}
     app.state.lock = threading.Lock()
     app.state.providers = ProviderStore(store)
-    app.state.analysis = AnalysisService(store, app.state.providers)
+    app.state.reports = Reports(store)
+    app.state.chats = ChatService(store, app.state.providers, app.state.reports)
+    app.state.chats.chats.recover()
     yield
-    await app.state.analysis.shutdown()
+    await app.state.chats.shutdown()
     for tid in list(app.state.workers.jobs):
         app.state.workers.stop(tid, shutdown=True)
 
@@ -119,6 +123,12 @@ async def lifespan(app):
 app = FastAPI(title="Benchley", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.include_router(settings_router)
 app.include_router(analysis_router)
+app.include_router(chat_router)
+# 浏览器中存有被测平台的 Key，限制页面只能加载和连接本站资源。
+CONTENT_POLICY = (
+    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1", "[::1]")
 
 
@@ -167,6 +177,7 @@ async def api_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = CONTENT_POLICY
     return response
 
 

@@ -206,6 +206,13 @@ def test_retry_each_attempt_and_missing_dependency(monkeypatch):
     assert not results["tool_roundtrip"]["attempts"]
 
 
+def test_only_self_contained_cases_can_be_rerun():
+    keys = {c.key for c in engine.CASES}
+    assert engine._NOT_RERUNNABLE < keys
+    assert engine.rerunnable("anthropic", "model_echo") and not engine.rerunnable("anthropic", "sig_source")
+    assert not engine.rerunnable("chat", "sig_tamper")
+
+
 def test_cancel_during_retry(monkeypatch):
     flag = Event()
 
@@ -260,6 +267,11 @@ def test_dependent_tool_roundtrip(monkeypatch):
 
     results = run(monkeypatch, {"tool_auto", "tool_roundtrip"}, handle)
     assert [r["status"] for r in results.values()] == ["passed", "passed"]
+    # 单独重跑时先执行所依赖的用例，只返回目标用例的记录。
+    config = dict(CONFIG, protocol="anthropic", stream=True, repeat=1)
+    record = engine.rerun(config, MODEL, "tool_roundtrip", lambda: False)
+    assert record["status"] == "passed" and len(record["attempts"]) == 1
+    assert engine.rerun(config, MODEL, "tool_roundtrip", lambda: True)["status"] == "skipped"
 
 
 @pytest.mark.parametrize("streaming", [True, False])

@@ -1341,6 +1341,15 @@ pre {
   margin: 4px 0;
   white-space: pre-wrap;
 }
+.points .warn {
+  color: var(--red);
+}
+.retest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+}
 .ref {
   margin: 4px 8px 0 0;
   padding: 2px 8px;
@@ -2017,4 +2026,565 @@ main:has(> .report.wide) {
   .align tbody th {
     left: auto;
   }
+}
+
+/* 报告解读 */
+.link {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.points .ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  vertical-align: middle;
+  font-size: 12px;
+}
+.chat-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.chat-state svg {
+  display: inline;
+  vertical-align: -3px;
+}
+.saved-keys {
+  margin-top: 16px;
+}
+
+/* 与 AI 对话。宽屏时停靠在右侧并为页面让出宽度，中等宽度时浮在页面上方，窄屏时占满屏幕。 */
+:root {
+  --chat: clamp(380px, 32vw, 520px);
+}
+.chat-button {
+  position: fixed;
+  right: max(24px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 20px;
+  border-radius: 24px;
+  background: var(--strong);
+  color: var(--on-strong);
+  font-weight: 500;
+  box-shadow: 0 6px 20px #16152b40;
+}
+@media (max-width: 680px) {
+  .chat-button {
+    right: 16px;
+    bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  /* 避免悬浮按钮盖住页面末尾的内容。 */
+  main:has(> .report) {
+    padding-bottom: 88px;
+  }
+}
+.chat-button:hover {
+  background: var(--hover);
+}
+.chat-button small {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.chat {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: var(--chat);
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: -8px 0 28px #16152b1f;
+  animation: slide 0.22s ease-out;
+}
+@media (width >= 1200px) {
+  #root:has(.report.chatting) {
+    padding-right: var(--chat);
+  }
+  .chat {
+    box-shadow: none;
+  }
+}
+@media (max-width: 680px) {
+  .chat {
+    width: 100%;
+    border-left: 0;
+  }
+}
+.chat > header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.chat > header select {
+  flex: 1;
+  height: 40px;
+  text-overflow: ellipsis;
+}
+.thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.thread-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 16px;
+  overflow-wrap: anywhere;
+}
+.thread-view > * {
+  flex-shrink: 0;
+}
+.thread-view .notice {
+  margin: 0;
+}
+.thread-busy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.chat-welcome {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-block: auto;
+  text-align: center;
+}
+.chat-welcome .caption {
+  margin: 0 0 8px;
+}
+.chat-welcome button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  text-align: left;
+  color: var(--label);
+}
+.chat-welcome button:hover:not(:disabled) {
+  background: var(--faint);
+  color: var(--ink);
+}
+.chat-welcome button:disabled {
+  opacity: 0.5;
+}
+.chat-welcome svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.msg-user {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--cool);
+}
+.msg-user p {
+  white-space: pre-wrap;
+}
+.msg-ai {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.thinking summary {
+  color: var(--muted);
+  font-size: 13px;
+}
+.thinking p {
+  max-height: 240px;
+  overflow: auto;
+  margin-top: 6px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.tool-line {
+  font-size: 13px;
+  color: var(--label);
+}
+.tool-line summary,
+.tool-line > p {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+}
+.tool-line summary:after {
+  flex-shrink: 0;
+  margin-top: 5px;
+}
+.tool-line details[open] > summary:after {
+  margin-top: 9px;
+}
+.tool-line summary:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tool-line pre,
+.thread-view .approval pre {
+  max-height: 280px;
+  margin-top: 8px;
+  padding: 10px 12px;
+}
+.tool-state {
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 1.55em;
+  align-items: center;
+  color: var(--muted);
+}
+.tool-state.done {
+  color: var(--green);
+}
+.tool-state.failed {
+  color: var(--red);
+}
+.tool-state.waiting {
+  color: var(--amber);
+}
+.tool-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-left: 23px;
+  color: var(--muted);
+}
+.approval {
+  padding: 14px 16px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.approval h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+.approval h3 svg {
+  flex-shrink: 0;
+  color: var(--amber);
+}
+.approval li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.approval .caption {
+  font-size: 13px;
+}
+.approval-fields {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+.approval-fields .link {
+  margin-left: 6px;
+}
+.composer-area {
+  position: relative;
+  padding: 0 16px max(12px, env(safe-area-inset-bottom));
+}
+.composer-area > .caption {
+  font-size: 12px;
+}
+.to-bottom {
+  position: absolute;
+  top: -44px;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
+  border: 1px solid var(--stroke);
+  border-radius: 50%;
+  background: var(--panel);
+}
+.to-bottom:disabled {
+  display: none;
+}
+/* 模型列表锚定在输入框上方。不支持锚点定位的浏览器按面板位置固定。 */
+.reader-menu {
+  position: fixed;
+  inset: auto 16px 150px auto;
+  width: calc(var(--chat) - 32px);
+  max-height: min(460px, 60dvh);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 10px 32px #16152b33;
+}
+.reader-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+@supports (width: anchor-size(width)) {
+  .composer {
+    anchor-name: --composer;
+  }
+  .reader-menu {
+    position-anchor: --composer;
+    inset: auto auto anchor(top) anchor(left);
+    width: anchor-size(width);
+    margin-bottom: 8px;
+  }
+}
+@media (max-width: 680px) {
+  @supports not (width: anchor-size(width)) {
+    .reader-menu {
+      width: calc(100% - 32px);
+    }
+  }
+}
+.reader-menu-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 16px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.reader-menu-head a {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.reader-menu-head a:hover {
+  color: var(--ink);
+}
+.reader-menu > .caption {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.reader-list {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px 8px;
+}
+.reader-row {
+  border-radius: 10px;
+}
+.reader-row:hover,
+.reader-row:has(input:checked) {
+  background: var(--faint);
+}
+.reader-row > label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  cursor: pointer;
+}
+.reader-row input[type='radio'] {
+  flex-shrink: 0;
+  accent-color: var(--focus);
+}
+.reader-row strong {
+  display: block;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.reader-row small {
+  margin: 0;
+}
+.reader-row fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 10px 37px;
+}
+.reader-row legend {
+  padding-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.reader-row fieldset label {
+  position: relative;
+  cursor: pointer;
+}
+/* 推理等级显示为按钮，单选框保留给键盘和读屏。 */
+.reader-row fieldset input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+}
+.reader-row fieldset span {
+  display: block;
+  padding: 3px 12px;
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.reader-row fieldset input:checked + span {
+  background: var(--line);
+  color: var(--ink);
+}
+.reader-row fieldset input:focus-visible + span {
+  outline: 2px solid var(--focus);
+}
+.composer {
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+  padding: 10px 10px 8px 14px;
+}
+.composer:has(textarea:focus) {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
+}
+.composer textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  background: transparent;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.composer textarea:focus-visible {
+  outline: none;
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.reader-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 55%;
+  height: 32px;
+  margin-left: -6px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--label);
+  font-size: 12px;
+}
+.reader-button svg {
+  flex-shrink: 0;
+}
+.reader-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-button:hover,
+.composer-area:has(.reader-menu:popover-open) .reader-button {
+  background: var(--faint);
+  color: var(--ink);
+}
+.composer-bar select {
+  height: 32px;
+  width: auto;
+  max-width: 75%;
+  margin: 0;
+  padding: 0;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.send {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: auto;
+  border-radius: 50%;
+}
+.send:disabled {
+  opacity: 0.4;
+}
+@media (max-width: 680px) {
+  .composer textarea {
+    font-size: 16px;
+  }
+}
+
+/* 对话中的 Markdown */
+.md {
+  display: grid;
+  gap: 10px;
+  line-height: 1.7;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.md ul,
+.md ol {
+  padding-left: 1.4em;
+}
+.md ul {
+  list-style: disc;
+}
+.md ol {
+  list-style: decimal;
+}
+.md a {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--faint);
+  font-size: 0.9em;
+}
+.md pre {
+  margin: 0;
+}
+.md pre code {
+  padding: 0;
+  background: none;
+}
+.md blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+.md-table {
+  overflow-x: auto;
+}
+.md-table thead th,
+.md-table td {
+  padding: 8px 10px;
+  text-align: left;
 }

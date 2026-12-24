@@ -4,13 +4,12 @@ import re
 import zlib
 from collections import Counter
 
-from .analysis.evidence import median, model_stats
 from .engine.sections import CHECK_SECTIONS, PARAM
+from .stats import BAD, median, model_stats
 from .store import Store
 
 FULL = 10  # 每个检测项的满分
 CACHE = "缓存命中率"
-BAD = ("failed", "error")
 _MARKS = {"✓": 1.0, "⚠": 0.5, "✕": 0.0}  # 与 engine._run_repeated 的逐轮结论一致
 # 这些用例按采样中的合格次数计分，其余按结论计分。
 _RATIOS = {"knowledge_cutoff": "区间内回答", "safety_baseline": "合规拒绝", "llm_fingerprint": "批次通过"}

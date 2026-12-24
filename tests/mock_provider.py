@@ -80,17 +80,65 @@ def interpretation(prompt):
     )
 
 
-def tool_call(model, arguments, uid):
-    events = messages(model, "", uid)
-    yield next(events)
-    block = dict(type="tool_use", id="toolu_" + uid, name="final_result", input={})
-    yield dict(type="content_block_start", index=0, content_block=block)
-    delta = dict(type="input_json_delta", partial_json=json.dumps(arguments, ensure_ascii=False))
-    yield dict(type="content_block_delta", index=0, delta=delta)
-    yield dict(type="content_block_stop", index=0)
+def block_events(index, text="", tool=None, uid=""):
+    if tool:
+        name, arguments = tool
+        block = dict(type="tool_use", id=f"toolu_{uid}", name=name, input={})
+        delta = dict(type="input_json_delta", partial_json=json.dumps(arguments, ensure_ascii=False))
+    else:
+        block, delta = dict(type="text", text=""), dict(type="text_delta", text=text)
+    yield dict(type="content_block_start", index=index, content_block=block)
+    yield dict(type="content_block_delta", index=index, delta=delta)
+    yield dict(type="content_block_stop", index=index)
+
+
+def reader(model, body, uid):
+    """按用户最后一条消息的关键词模拟解读 Agent：生成报告、复测、发送自定义请求或直接回答。"""
+    history = []
+    for message in body["messages"]:
+        content = message["content"]
+        for block in [dict(type="text", text=content)] if isinstance(content, str) else content:
+            history.append((message["role"], block))
+    texts = [i for i, (role, b) in enumerate(history) if role == "user" and b["type"] == "text"]
+    prompt, question = history[texts[0]][1]["text"], history[texts[-1]][1]["text"]
+    results = [str(b["content"]) for _, b in history[texts[-1] :] if b["type"] == "tool_result"]
+    ref = re.search(r"- ((?:M\d+:)?[\w.-]+) \| ", prompt).group(1)
+    text, tool = "", None
+    if "提交报告" in question:
+        if not results:
+            text, tool = "先核对可疑用例的原文。", ("read_case", dict(ref=ref))
+        elif "报告已提交" not in results[-1]:
+            tool = ("submit_report", dict(report=interpretation(prompt)))
+        else:
+            text = "报告已提交。**结论**：可在限定范围内接入。"
+    elif "复测" in question:
+        if not results:
+            tool = ("retest_case", dict(ref=ref))
+        else:
+            text = "没有执行复测。" if "没有同意" in results[-1] else f"复测完成，`{ref}` 的结果见上方记录。"
+    elif "自定义请求" in question:
+        if not results:
+            content = dict(max_tokens=16, messages=[dict(role="user", content="会议室在哪？")])
+            tool = ("send_request", dict(purpose="确认普通请求可用", body=content))
+        else:
+            text = "自定义请求已返回。"
+    else:
+        text = "普通回答：\n\n| 项目 | 结果 |\n| --- | --- |\n| 流式 | 正常 |\n\n![外部图片](https://example.com/a.png)"
+        text += "\n\n[脚本链接](javascript:alert(1))"
+    yield next(messages(model, "", uid))
+    if "慢速" in question:
+        yield dict(type="content_block_start", index=0, content_block=dict(type="text", text=""))
+        for _ in range(100):
+            time.sleep(0.1)
+            yield dict(type="content_block_delta", index=0, delta=dict(type="text_delta", text="仍在输出。"))
+        yield dict(type="content_block_stop", index=0)
+    elif text:
+        yield from block_events(0, text)
+    if tool:
+        yield from block_events(1 if text else 0, tool=tool, uid=uid)
     yield dict(
         type="message_delta",
-        delta=dict(stop_reason="tool_use", stop_sequence=None),
+        delta=dict(stop_reason="tool_use" if tool else "end_turn", stop_sequence=None),
         usage=dict(output_tokens=12),
     )
     yield dict(type="message_stop")
@@ -232,7 +280,7 @@ class Provider(BaseHTTPRequestHandler):
             return self.reply(200, dict(model=model, content=[dict(type="text", text="非流式响应")]))
         prompt = str(body.get("messages", body.get("input")))
         reading = path == "/v1/messages" and any(
-            t.get("name") == "final_result" for t in body.get("tools") or []
+            t.get("name") == "submit_report" for t in body.get("tools") or []
         )
         if not body.get("stream"):
             data = complete(path, model, answer(prompt), uuid.uuid4().hex)
@@ -244,12 +292,7 @@ class Provider(BaseHTTPRequestHandler):
         self.end_headers()
         stream = STREAMS[path]
         if reading:
-            text = "".join(
-                block.get("text", "")
-                for message in body["messages"]
-                for block in (message["content"] if isinstance(message["content"], list) else [])
-            ) or str(body["messages"][0]["content"])
-            events = tool_call(model, interpretation(text), uuid.uuid4().hex)
+            events = reader(model, body, uuid.uuid4().hex)
         else:
             events = stream(model, answer(prompt), uuid.uuid4().hex)
         for seq, event in enumerate(events):
@@ -257,7 +300,10 @@ class Provider(BaseHTTPRequestHandler):
                 event["sequence_number"] = seq
             data = event if isinstance(event, str) else json.dumps(event, ensure_ascii=False)
             prefix = "" if stream is chat else f"event: {event['type']}\n"
-            self.wfile.write(f"{prefix}data: {data}\n\n".encode())
+            try:
+                self.wfile.write(f"{prefix}data: {data}\n\n".encode())
+            except (BrokenPipeError, ConnectionResetError):
+                return  # 客户端已停止接收
             if seq == {chat: 1, messages: 2, responses: 3}[stream]:  # 已发出第一段正文
                 if model == "claude-test-cut":
                     return
