@@ -124,6 +124,7 @@ def reader(model, body, uid):
             text = "自定义请求已返回。"
     else:
         text = "普通回答：\n\n| 项目 | 结果 |\n| --- | --- |\n| 流式 | 正常 |\n\n![外部图片](https://example.com/a.png)"
+        text += "\n\n[脚本链接](javascript:alert(1))"
     yield next(messages(model, "", uid))
     if "慢速" in question:
         yield dict(type="content_block_start", index=0, content_block=dict(type="text", text=""))

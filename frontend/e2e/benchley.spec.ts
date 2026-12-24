@@ -508,6 +508,7 @@ test('接入解读模型，在对话中生成报告、复测和追问', async ({
   await expect(chat.getByRole('cell', { name: '流式' })).toBeVisible()
   await expect(chat.getByText('[图片：外部图片 https://example.com/a.png]')).toBeVisible()
   await expect(chat.locator('img')).toHaveCount(0)
+  await expect(chat.locator('.md a', { hasText: '脚本链接' })).toHaveAttribute('href', '')
 
   // 清除 Key 后需要补填，补填一次后「本会话都允许」不再询问。
   await page.goto('/#settings')

@@ -51,9 +51,15 @@ export function complete(value: Credentials | undefined, headerNames: string[]) 
   return !!value && headerNames.every((h) => names.includes(h.toLowerCase()))
 }
 
-/** 避免把凭据误发给解读模型。 */
+/**
+ * 避免把凭据误发给解读模型。API Key 不论长短都替换。
+ * 请求头可能是「1」这类短值，与后端一致，只替换 6 位及以上的，以免改乱正文。
+ */
 export function redact(text: string, value: Credentials | undefined) {
-  return [value?.api_key, ...Object.values(value?.headers ?? {})]
-    .filter((secret) => secret && secret.length >= 8)
-    .reduce<string>((result, secret) => result.replaceAll(secret!, '[已隐藏]'), text)
+  if (!value) return text
+  const headers = Object.values(value.headers).filter((v) => v.length >= 6)
+  return [value.api_key, ...headers].reduce(
+    (result, secret) => result.replaceAll(secret, '[已隐藏]'),
+    text,
+  )
 }
