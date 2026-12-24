@@ -258,13 +258,68 @@ export type Interpretation = {
     retests: { ref: string; before: string; status: string; note: string | null }[]
   }
 }
-/** 复测凭据，仅随本次解读请求发送。 */
-export type Retest = { api_key: string; headers: Record<string, string> }
 export type Analysis = {
-  status: 'none' | 'running' | 'completed' | 'failed'
-  progress: string
-  error: string
   model: string
-  updated?: number
+  updated: number | null
+  /** 提交这份报告的会话，旧报告为空。 */
+  chat: string
   result: Interpretation | null
+}
+export type ChatStatus = 'running' | 'waiting' | 'idle' | 'failed'
+export type ChatSummary = {
+  id: string
+  title: string
+  created: number
+  updated: number
+  status: ChatStatus
+}
+/** 等待授权的操作。复测含 ref 和 title，自定义请求含完整的请求内容。 */
+export type ProbeDetail = {
+  model: string
+  ref?: string
+  title?: string
+  purpose?: string
+  body?: Record<string, unknown>
+  headers?: Record<string, string>
+}
+export type ToolItem = {
+  seq: number
+  version: number
+  kind: 'tool'
+  deleted?: boolean
+  call_id: string
+  name: string
+  args: Record<string, unknown>
+  state: 'running' | 'waiting' | 'done' | 'failed' | 'denied'
+  result?: string
+  detail?: ProbeDetail
+  /** 复测或自定义请求的记录编号。 */
+  probe?: number
+  note?: string
+  outcome?: string
+}
+export type ChatItem =
+  | ToolItem
+  | {
+      seq: number
+      version: number
+      kind: 'user' | 'text' | 'thinking' | 'error' | 'notice'
+      deleted?: boolean
+      text: string
+    }
+export type Chat = ChatSummary & {
+  task: string
+  auto: boolean
+  model: string
+  version: number
+  items: ChatItem[]
+}
+export type Probe = {
+  kind: 'retest' | 'request'
+  ref?: string
+  title: string
+  before?: string
+  status?: string
+  note: string | null
+  attempts: Attempt[]
 }

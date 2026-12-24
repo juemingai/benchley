@@ -9,6 +9,7 @@ import {
   type ModelProvider,
   type ModelSetting,
 } from './api'
+import { clearCredentials, countCredentials } from './credentials'
 import ReaderSelect, { useModelSettings } from './ReaderSelect'
 import { Button, ErrorNotice } from './ui'
 
@@ -505,6 +506,37 @@ export default function Settings() {
           </>
         )}
       </div>
+      <SavedKeys />
     </section>
+  )
+}
+
+/** 新建任务时保存在本浏览器的凭据。 */
+function SavedKeys() {
+  const [count, setCount] = useState(countCredentials)
+  return (
+    <div className="panel stage saved-keys">
+      <h2>被测平台的 API Key</h2>
+      <p className="caption">
+        新建任务时填写的 API Key 和自定义请求头以明文保存在本浏览器，供 AI
+        复测时使用。只在你批准复测或允许自动执行时发送给本服务，服务端不保存。
+      </p>
+      <div className="actions start">
+        <Button
+          variant="outline"
+          disabled={!count}
+          onClick={() => {
+            if (!confirm('清除后，再次复测时需要重新填写 API Key。确定清除？')) return
+            clearCredentials()
+            setCount(countCredentials())
+          }}
+        >
+          清除本浏览器保存的 Key
+        </Button>
+        <span className="caption" role="status">
+          {count ? `已保存 ${count} 个任务的 Key` : '没有保存的 Key'}
+        </span>
+      </div>
+    </div>
   )
 }

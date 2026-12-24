@@ -20,6 +20,7 @@ import gpt from '@lobehub/icons-static-svg/icons/openai.svg'
 import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg'
 import { Button, ErrorNotice, History } from './ui'
 import { TestOptions } from './TestOptions'
+import { saveCredentials } from './credentials'
 import {
   api,
   protocols,
@@ -160,6 +161,7 @@ export default function Wizard() {
           models: selected,
           ...options,
         })
+        saveCredentials(task.id, { api_key: settings.api_key.trim(), headers: settings.headers })
         setConfig(initial)
         setHeaders([])
         location.hash = 'task/' + task.id
@@ -286,6 +288,10 @@ export default function Wizard() {
                         {showKey ? <EyeOff size={17} /> : <Eye size={17} />}
                       </Button>
                     </div>
+                    <p className="caption">
+                      任务创建后，API Key 和自定义请求头会保存在本浏览器，供 AI
+                      复测时使用。可在设置中清除。
+                    </p>
                   </div>
                   <label>
                     推理等级

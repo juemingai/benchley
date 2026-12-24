@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api, type ModelSettings, type ReaderChoice } from './api'
 import { ErrorNotice } from './ui'
 
@@ -84,6 +84,25 @@ export default function ReaderSelect({
         )}
       </div>
       {error && <ErrorNotice error={error} />}
+    </>
+  )
+}
+
+/** 选择解读模型后才显示后续操作，尚未接入模型时引导到设置。 */
+export function ReaderGate({ children }: { children: ReactNode }) {
+  const { data, error, load } = useModelSettings()
+  if (error) return <ErrorNotice error={error} retry={load} />
+  if (!data) return <p role="status">正在读取模型配置…</p>
+  if (!data.reader)
+    return (
+      <p>
+        还没有可用的解读模型，请先到 <a href="#settings">设置</a> 中接入。
+      </p>
+    )
+  return (
+    <>
+      <ReaderSelect settings={data} onSaved={load} />
+      {children}
     </>
   )
 }

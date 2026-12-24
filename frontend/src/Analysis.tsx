@@ -1,16 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Download, Sparkles } from 'lucide-react'
-import {
-  api,
-  fmtDate,
-  verdicts,
-  type Analysis,
-  type Interpretation,
-  type Retest,
-  type Task,
-} from './api'
-import ReaderSelect, { useModelSettings } from './ReaderSelect'
+import { Download, MessageCircle, Sparkles } from 'lucide-react'
+import { api, fmtDate, verdicts, type Analysis, type Interpretation } from './api'
+import { ReaderGate } from './ReaderSelect'
+import type { ChatState } from './useChat'
 import { Busy, Button, ErrorNotice } from './ui'
 
 const sections = [
@@ -34,115 +27,29 @@ export function useAnalysis(id: string) {
   useEffect(() => {
     void load()
   }, [load])
-  const running = data?.status === 'running'
-  useEffect(() => {
-    if (!running) return
-    const timer = window.setInterval(load, 1500)
-    return () => clearInterval(timer)
-  }, [running, load])
-  async function generate(retest?: Retest) {
-    try {
-      setData(await api<Analysis>('tasks/' + id + '/analysis', retest ? { retest } : {}))
-      setError('')
-    } catch (e) {
-      setError((e as Error).message)
-    }
-  }
-  return { data, error, load, generate }
+  return { data, error, load }
 }
 
 /** 选择模型并确认发送数据，弹窗和解读页共用。 */
-function Start({
-  config,
-  generate,
-  label,
-}: {
-  config: Task['config']
-  generate: (retest?: Retest) => void
-  label: string
-}) {
-  const { data, error, load } = useModelSettings()
-  const [retest, allowRetest] = useState(false)
-  const [key, setKey] = useState('')
-  const [headers, setHeaders] = useState<Record<string, string>>({})
-  if (error) return <ErrorNotice error={error} retry={load} />
-  if (!data) return <p role="status">正在读取模型配置…</p>
-  if (!data.reader)
-    return (
-      <p>
-        还没有可用的解读模型，请先到 <a href="#settings">设置</a> 中接入。
-      </p>
-    )
+function Start({ generate, label }: { generate: () => void; label: string }) {
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        generate(retest ? { api_key: key, headers } : undefined)
-        setKey('')
-        setHeaders({})
-      }}
-    >
-      <ReaderSelect settings={data} onSaved={load} />
+    <ReaderGate>
       <p className="caption">
         AI
-        会逐条打开可疑用例的原始记录核对，可疑用例越多，耗时和费用越高。脱敏后的用例结果和响应原文会发送给该模型，并产生费用。建议不要用被测平台解读它自己。
+        会在新会话中逐条核对可疑用例的原始记录，完成后提交报告。可疑用例越多，耗时和费用越高。脱敏后的用例结果和响应原文会发送给该模型。建议不要用被测平台解读它自己。
       </p>
-      <label className="retest">
-        <input type="checkbox" checked={retest} onChange={(e) => allowRetest(e.target.checked)} />
-        允许 AI 复测可疑用例
-      </label>
-      {retest && (
-        <>
-          <div className="fields">
-            <label>
-              {config.provider} 的 API Key
-              <input
-                type="password"
-                autoComplete="off"
-                required
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-              />
-            </label>
-            {config.header_names.map((name) => (
-              <label key={name}>
-                请求头 {name}
-                <input
-                  type="password"
-                  autoComplete="off"
-                  required
-                  value={headers[name] ?? ''}
-                  onChange={(e) => setHeaders({ ...headers, [name]: e.target.value })}
-                />
-              </label>
-            ))}
-          </div>
-          <p className="caption">
-            凭据会发送到 <strong>{config.base_url}</strong>，请确认地址无误。最多复测 8
-            次，会产生费用。凭据只用于本次解读，不会保存。
-          </p>
-        </>
-      )}
       <div className="actions start">
-        <Button type="submit">
+        <Button onClick={generate}>
           <Sparkles size={16} />
           {label}
         </Button>
       </div>
-    </form>
+    </ReaderGate>
   )
 }
 
 /** 测试全部结束后提醒一次，是否生成由用户决定。 */
-export function Prompt({
-  id,
-  config,
-  generate,
-}: {
-  id: string
-  config: Task['config']
-  generate: (retest?: Retest) => void
-}) {
+export function Prompt({ id, generate }: { id: string; generate: () => void }) {
   const key = 'benchley-analysis-asked-' + id
   const [open, setOpen] = useState(() => {
     try {
@@ -169,11 +76,10 @@ export function Prompt({
             由 AI 以测试工程师视角总结能否接入、P0 风险和接入建议。
           </Dialog.Description>
           <Start
-            config={config}
             label="生成解读报告"
-            generate={(retest) => {
+            generate={() => {
               close()
-              generate(retest)
+              generate()
             }}
           />
           <div className="actions">
@@ -226,9 +132,11 @@ function Review({ review }: { review: NonNullable<Interpretation['review']> }) {
 function Result({
   result,
   open,
+  ask,
 }: {
   result: Interpretation
   open: (model: number, seq: number) => void
+  ask: (text: string) => void
 }) {
   return (
     <>
@@ -258,6 +166,20 @@ function Result({
                     </button>
                   )
                 })}
+                <button
+                  className="subtle-link ask"
+                  aria-label={'追问：' + point.lead}
+                  onClick={() =>
+                    ask(
+                      `关于「${point.lead}」` +
+                        (point.refs.length ? `（${point.refs.join('、')}）` : '') +
+                        '：',
+                    )
+                  }
+                >
+                  <MessageCircle size={14} aria-hidden />
+                  追问
+                </button>
               </li>
             ))}
           </ul>
@@ -270,51 +192,77 @@ function Result({
 
 export default function AnalysisPanel({
   id,
-  config,
   taskStatus,
   analysis,
+  chat,
   open,
+  openChat,
+  generate,
+  ask,
 }: {
   id: string
-  config: Task['config']
   taskStatus: string
   analysis: ReturnType<typeof useAnalysis>
+  chat: ChatState
   open: (model: number, seq: number) => void
+  openChat: () => void
+  generate: () => void
+  ask: (text: string) => void
 }) {
-  const { data, error, load, generate } = analysis
+  const { data, error, load } = analysis
   if (taskStatus === 'running') return <div className="empty">测试结束后可生成解读报告</div>
   if (!data) return error ? <ErrorNotice error={error} retry={load} /> : <p role="status">读取中…</p>
   const { result } = data
+  const status = chat.busy ? 'running' : chat.chat?.status
+  const source = data.chat && chat.list?.find((c) => c.id === data.chat)
   return (
     <div className="analysis">
       {error && <ErrorNotice error={error} retry={load} />}
       {taskStatus !== 'completed' && <p className="caption">本任务未正常完成，解读只基于已有结果。</p>}
-      {data.status === 'running' ? (
-        <p className="explain" role="status">
-          <Busy /> {data.progress || '正在生成解读'}
-        </p>
+      {status === 'running' || status === 'waiting' ? (
+        <div className="explain chat-state">
+          <span role="status">
+            {status === 'running' ? (
+              <>
+                <Busy /> AI 正在处理，可在对话中查看进度
+              </>
+            ) : (
+              'AI 请求向被测平台发送请求，等待你确认'
+            )}
+          </span>
+          <Button variant="outline" size="sm" onClick={openChat}>
+            打开对话
+          </Button>
+        </div>
+      ) : result ? (
+        <details>
+          <summary>重新生成</summary>
+          <Start label="重新生成解读" generate={generate} />
+        </details>
       ) : (
-        <>
-          {data.status === 'failed' && (
-            <ErrorNotice error={data.error + (result ? '（下方仍为上一次的解读）' : '')} />
-          )}
-          {result ? (
-            <details>
-              <summary>重新生成</summary>
-              <Start config={config} label="重新生成解读" generate={generate} />
-            </details>
-          ) : (
-            <Start config={config} label="生成解读报告" generate={generate} />
-          )}
-        </>
+        <Start label="生成解读报告" generate={generate} />
       )}
       {result && (
         <>
           <div className="analysis-head">
             <p className="caption">
               {data.model}
-              {data.status === 'completed' && data.updated ? ' · ' + fmtDate(data.updated) : ''} · AI
-              生成，请结合原始记录复核
+              {data.updated ? ' · ' + fmtDate(data.updated) : ''}
+              {source && (
+                <>
+                  {' · 来自会话 '}
+                  <button
+                    className="link"
+                    onClick={() => {
+                      void chat.select(source.id)
+                      openChat()
+                    }}
+                  >
+                    {source.title}
+                  </button>
+                </>
+              )}{' '}
+              · AI 生成，请结合原始记录复核
             </p>
             <Button variant="outline" size="sm" asChild>
               <a href={'/api/tasks/' + id + '/analysis/report.html'} download>
@@ -323,7 +271,7 @@ export default function AnalysisPanel({
               </a>
             </Button>
           </div>
-          <Result result={result} open={open} />
+          <Result result={result} open={open} ask={ask} />
         </>
       )}
     </div>
