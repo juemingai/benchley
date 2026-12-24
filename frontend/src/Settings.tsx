@@ -472,7 +472,7 @@ export default function Settings() {
           )
         ) : (
           <>
-            {data.reader && <ReaderSelect settings={data} onSaved={load} />}
+            {data.reader && <ReaderSelect settings={data} />}
             <div className="actions start">
               <Button variant="outline" onClick={() => edit(null)}>
                 <Plus size={16} />

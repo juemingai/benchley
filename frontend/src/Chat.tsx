@@ -10,10 +10,20 @@ import {
 } from '@assistant-ui/react'
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ArrowDown, ArrowUp, MessageCircle, Plus, Sparkles, Square, X } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  MessageCircle,
+  Plus,
+  Rocket,
+  Sparkles,
+  Square,
+  Workflow,
+  X,
+} from 'lucide-react'
 import { fmtDate, type ChatStatus, type Task, type ToolItem } from './api'
 import { Approval, ProbeDetail, ToolLine } from './ChatTools'
-import { ReaderGate } from './ReaderSelect'
+import { ReaderButton, ReaderMenu, useModelSettings } from './ReaderSelect'
 import { Busy, Button, ErrorNotice } from './ui'
 import type { ChatState } from './useChat'
 
@@ -95,31 +105,46 @@ function AssistantMessage(actions: { openProbe: (n: number) => void; openReport:
   )
 }
 
-const examples = ['哪些问题会影响接入生产环境？', '流式响应和工具调用有没有异常？']
+const examples = [
+  { icon: Rocket, text: '哪些问题会影响接入生产环境？' },
+  { icon: Workflow, text: '流式响应和工具调用有没有异常？' },
+]
 
-function Welcome({ state, generate }: { state: ChatState; generate: () => void }) {
+function Welcome({
+  state,
+  connected,
+  generate,
+}: {
+  state: ChatState
+  connected: boolean
+  generate: () => void
+}) {
   return (
     <div className="chat-welcome">
       <h3>想了解这次测试的什么？</h3>
       <p className="caption">AI 可以查看全部测试记录、对照官方基线，并在你同意后向被测平台复测。</p>
-      <ReaderGate>
-        <p className="caption">对话内容和脱敏后的测试记录会发送给该模型，并产生费用。</p>
-        <Button size="sm" disabled={state.busy} onClick={generate}>
-          <Sparkles size={15} />
-          生成解读报告
-        </Button>
-        {examples.map((text) => (
-          <Button
-            key={text}
-            size="sm"
-            variant="outline"
-            disabled={state.busy}
-            onClick={() => void state.create(text)}
-          >
-            {text}
-          </Button>
-        ))}
-      </ReaderGate>
+      {connected ? (
+        <>
+          <button disabled={state.busy} onClick={generate}>
+            <Sparkles size={17} aria-hidden />
+            生成解读报告
+          </button>
+          {examples.map(({ icon: Icon, text }) => (
+            <button key={text} disabled={state.busy} onClick={() => void state.create(text)}>
+              <Icon size={17} aria-hidden />
+              {text}
+            </button>
+          ))}
+        </>
+      ) : (
+        <p>
+          还没有可用的模型，请先到{' '}
+          <a className="link" href="#settings">
+            设置
+          </a>{' '}
+          中接入。
+        </p>
+      )}
     </div>
   )
 }
@@ -139,6 +164,7 @@ export default function ChatPanel({
   openReport: () => void
 }) {
   const { chat, list, error, busy, runtime } = state
+  const models = useModelSettings()
   const [probe, openProbe] = useState<number>()
   const waiting = chat?.status === 'waiting'
   const running = busy || chat?.status === 'running'
@@ -163,7 +189,9 @@ export default function ChatPanel({
 
   function onKeyDown(e: KeyboardEvent) {
     // 运行中在输入框按 Esc 用于停止，由输入框处理并阻止默认行为。
-    if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) close()
+    if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return
+    // 模型列表打开时，浏览器会用这次 Esc 关闭列表。
+    if (!e.currentTarget.querySelector(':popover-open')) close()
   }
   const showReport = () => {
     openReport()
@@ -204,7 +232,13 @@ export default function ChatPanel({
           </header>
           <ThreadPrimitive.Root className="thread">
             <ThreadPrimitive.Viewport className="thread-view">
-              {!chat && <Welcome state={state} generate={generate} />}
+              {!chat && (
+                <Welcome
+                  state={state}
+                  connected={!models.data || !!models.data.reader}
+                  generate={generate}
+                />
+              )}
               <ThreadPrimitive.Messages>
                 {({ message }) =>
                   message.role === 'user' ? (
@@ -242,15 +276,17 @@ export default function ChatPanel({
                   autoFocus={autoFocus}
                 />
                 <div className="composer-bar">
+                  <ReaderButton settings={models.data} />
                   {chat && (
                     <select
                       aria-label="复测授权"
+                      title="自动复测每轮最多 10 次，超出后再次确认"
                       value={chat.auto ? 'auto' : 'ask'}
                       disabled={running}
                       onChange={(e) => void state.setAuto(e.target.value === 'auto')}
                     >
                       <option value="ask">复测前先确认</option>
-                      <option value="auto">自动复测，每轮最多 10 次</option>
+                      <option value="auto">自动复测</option>
                     </select>
                   )}
                   <AuiIf condition={(s) => !s.thread.isRunning}>
@@ -265,7 +301,9 @@ export default function ChatPanel({
                   </AuiIf>
                 </div>
               </ComposerPrimitive.Root>
-              {chat?.model && <p className="caption">{chat.model} · AI 可能出错，请结合原始记录复核</p>}
+              {/* 放在输入框的表单外，选择模型不会影响发送。 */}
+              <ReaderMenu settings={models.data} error={models.error} />
+              <p className="caption">AI 可能出错，请结合原始记录复核</p>
             </div>
           </ThreadPrimitive.Root>
         </AssistantRuntimeProvider>
